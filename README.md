@@ -1,0 +1,179 @@
+<div align="center">
+
+# TikTok Live Recorder 🎥
+
+_TikTok Live Recorder is a tool for recording live streaming TikTok._
+
+[![Telegram](https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://telegram.me/tiktokliverecorder)
+![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
+[![Licence](https://img.shields.io/github/license/Ileriayo/markdown-badges?style=for-the-badge)](./LICENSE)
+[![Stars](https://img.shields.io/github/stars/Michele0303/tiktok-live-recorder?style=for-the-badge)](https://github.com/Michele0303/tiktok-live-recorder/stargazers)
+[![Release](https://img.shields.io/github/v/release/Michele0303/tiktok-live-recorder?style=for-the-badge)](https://github.com/Michele0303/tiktok-live-recorder/releases/latest)
+[![Docker Pulls](https://img.shields.io/docker/pulls/michele0303/tiktok-live-recorder?style=for-the-badge&logo=docker&logoColor=white)](https://hub.docker.com/r/michele0303/tiktok-live-recorder)
+
+The TikTok Live Recorder is a tool designed to easily capture and save live streaming sessions from TikTok. It records both audio and video, allowing users to revisit and preserve engaging live content for later enjoyment and analysis. It's a valuable resource for creators, researchers, and anyone who wants to capture memorable moments from TikTok live streams.
+
+![preview](https://i.ibb.co/YTHp5DT/image.png)
+
+</div>
+
+## Table of Contents
+
+- [Installation](#installation)
+- [Usage](#command-line-usage)
+- [Proxy](#proxy)
+- [Guide](#guide)
+
+## Installation
+
+**Prerequisites:** [Git](https://git-scm.com), [Python 3.11+](https://www.python.org/downloads/), [FFmpeg](https://ffmpeg.org/download.html)
+
+<details>
+<summary>Windows 💻</summary>
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+git clone https://github.com/Michele0303/tiktok-live-recorder
+cd tiktok-live-recorder
+uv venv
+uv sync
+uv run python src/main.py -h
+```
+
+</details>
+
+<details>
+<summary>Linux 🐧</summary>
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+git clone https://github.com/Michele0303/tiktok-live-recorder
+cd tiktok-live-recorder
+uv venv
+uv sync
+uv run python src/main.py -h
+```
+
+</details>
+
+<details>
+<summary>macOS 🍎</summary>
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+brew install ffmpeg
+git clone https://github.com/Michele0303/tiktok-live-recorder
+cd tiktok-live-recorder
+uv venv
+uv sync
+uv run python src/main.py -h
+```
+
+</details>
+
+<details>
+<summary>Android — Termux 📱</summary>
+
+Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) (avoid the Play Store version).
+
+```bash
+pkg update && pkg upgrade
+pkg install git ffmpeg uv tur-repo
+pkg uninstall python
+pkg install python3.11
+git clone https://github.com/Michele0303/tiktok-live-recorder
+cd tiktok-live-recorder
+uv venv
+uv sync
+uv run python src/main.py -h
+```
+
+</details>
+
+<details>
+<summary>Docker 🐳</summary>
+
+```bash
+sudo docker run \
+  -v ./output:/output \
+  michele0303/tiktok-live-recorder:latest \
+  -output /output \
+  -url https://www.tiktok.com/@username/live
+```
+
+</details>
+
+## Command-Line Usage
+
+```bash
+uv run python src/main.py [options]
+```
+
+### Options
+
+| Flag | Description |
+|------|-------------|
+| `-url <URL>` | TikTok live or profile URL to record from. |
+| `-user <USERNAME>` | Deprecated: username(s) to record. Use `-url` instead. |
+| `-room_id <ROOM_ID>` | Room ID to record from. |
+| `-mode <MODE>` | Recording mode: `manual`, `automatic`, `followers`. |
+| `-automatic_interval <MIN>` | Polling interval in minutes (automatic mode only). |
+| `-output <DIRECTORY>` | Directory where recordings will be saved. |
+| `-duration <SECONDS>` | Stop recording after this many seconds. |
+| `-proxy <URL>` | HTTP proxy to bypass regional restrictions. [Setup →](#proxy) |
+| `-bitrate <BITRATE>` | Output bitrate for post-processing (e.g. `1M`, `1000k`). |
+| `-telegram` | Upload the recording to Telegram when done. Requires `telegram.json`. |
+| `-no-update-check` | Skip the automatic update check on startup. |
+
+### Remote LIVE Watcher
+
+To keep a watcher running on a Python hosting service, upload the project files
+and set the server startup command to `python start.py`. Install dependencies
+from `requirements.txt` and make sure the host provides the FFmpeg executable.
+Set these environment variables in the hosting panel:
+
+| Variable | Value |
+|----------|-------|
+| `TIKTOK_LIVE_URL` | The TikTok live/profile URL to watch. |
+| `TELEGRAM_BOT_TOKEN` | Your Telegram bot token. Keep it private; do not put it in source files. |
+| `TELEGRAM_CHAT_ID` | The Telegram chat ID that should receive notifications. |
+| `CHECK_INTERVAL_MINUTES` | Optional polling interval. Defaults to `1`. |
+| `OUTPUT_DIR` | Optional recording directory. Defaults to `output`. |
+| `TIKTOK_PROXY` | Optional HTTP proxy for TikTok API checks, for example `http://user:pass@host:port`. |
+
+The watcher sends a Telegram message when recording starts and after the live
+ends. Recordings are kept in `OUTPUT_DIR`.
+
+### Recording Modes
+
+### Proxy
+
+TikTok LIVE is unavailable in some countries. Point `-proxy` at an HTTP proxy
+located in a country where it works:
+
+```bash
+uv run python src/main.py -url https://www.tiktok.com/@username/live -proxy http://user:pass@host:port
+```
+
+Only TikTok's API checks go through the proxy. The video downloads over your
+direct connection, so a proxy uses very little traffic. Residential and ISP
+IPs get blocked less often than datacenter ones.
+
+- **`manual`** *(default)*: Records immediately if the user is currently live.
+- **`automatic`**: Polls at regular intervals and records whenever the user goes live.
+- **`followers`**: Automatically records live streams from all followed users.
+
+## Guide
+
+- [How to set cookies in cookies.json](https://github.com/Michele0303/tiktok-live-recorder/blob/main/docs/GUIDE.md#how-to-set-cookies)
+- [How to get room_id](https://github.com/Michele0303/tiktok-live-recorder/blob/main/docs/GUIDE.md#how-to-get-room_id)
+- [How to enable upload to Telegram](https://github.com/Michele0303/tiktok-live-recorder/blob/main/docs/GUIDE.md#how-to-enable-upload-to-telegram)
+- [Start recording from a Chrome extension](docs/CHROME_EXTENSION.md)
+
+## Contributing
+
+Contributions are welcome! Feel free to open an [issue](https://github.com/Michele0303/tiktok-live-recorder/issues) or submit a [pull request](https://github.com/Michele0303/tiktok-live-recorder/pulls).
+
+## Legal ⚖️
+
+This code is in no way affiliated with, authorized, maintained, sponsored or endorsed by TikTok or any of its affiliates or subsidiaries. Use at your own risk.
