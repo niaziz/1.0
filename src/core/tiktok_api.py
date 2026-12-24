@@ -122,7 +122,7 @@ class TikTokAPI:
         if "Follow the creator to watch their LIVE" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE_FOLLOW)
 
-        if "This account is private" in data:
+        if "This account is private" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
 
         display_id = data.get("data", {}).get("owner", {}).get("display_id")
@@ -326,7 +326,7 @@ class TikTokAPI:
             f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}"
         ).json()
 
-        if "This account is private" in data:
+        if "This account is private" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
 
         status_code = data.get("status_code", 0)

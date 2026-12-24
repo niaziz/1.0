@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "TikTok Live Recorder: Start Recording",
+  "version": "1.0",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Record this LIVE" },
+  "options_page": "options.html"
+}

@@ -2,6 +2,7 @@ from functools import partial
 
 import requests
 
+from utils.custom_exceptions import TikTokRecorderError
 from utils.enums import StatusCode
 from utils.logger_manager import logger
 from utils.utils import is_termux
@@ -40,7 +41,8 @@ class HttpClient:
             # requests has no session-wide timeout. Without one, a keep-alive
             # socket left dead by a network change blocks a request forever.
             # curl_cffi sessions already default to 30 seconds.
-            self.req = self.req_stream
+            # Separate from req_stream, so the proxy never applies to downloads.
+            self.req = requests.Session()
             self.req.request = partial(self.req.request, timeout=(10, 30))
         else:
             from curl_cffi import Session, CurlSslVersion, CurlOpt
@@ -64,11 +66,15 @@ class HttpClient:
         if self.proxy is None:
             return
 
-        logger.info(f"Testing {self.proxy}...")
+        logger.info(f"Testing proxy {self.proxy.rsplit('@', 1)[-1]}...")
         proxies = {"http": self.proxy, "https": self.proxy}
 
         response = requests.get("https://ifconfig.me/ip", proxies=proxies, timeout=10)
 
-        if response.status_code == StatusCode.OK:
-            self.req.proxies.update(proxies)
-            logger.info("Proxy set up successfully")
+        if response.status_code != StatusCode.OK:
+            raise TikTokRecorderError(
+                f"Proxy test failed with HTTP status {response.status_code}."
+            )
+
+        self.req.proxies.update(proxies)
+        logger.info("Proxy set up successfully")

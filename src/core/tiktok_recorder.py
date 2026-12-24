@@ -77,10 +77,6 @@ def proxy_hint(proxy, error) -> None:
         f"Tip: {reason} A proxy in a country where TikTok LIVE works gives you "
         "a clean IP: -proxy http://user:pass@host:port"
     )
-    logger.info(
-        "Sponsored: Proxy-Seller residential & ISP proxies, 15% off with code "
-        "TIKTOKREC -> https://proxy-seller.com/?partner=OK4SIKMUFTY215\n"
-    )
 
 
 class TikTokRecorder:
@@ -139,11 +135,6 @@ class TikTokRecorder:
                     + ("\n" if not self.tiktok.is_room_alive(self.room_id) else "")
                 )
 
-        # If proxy was used for the initial checks, switch to a direct connection
-        # for the actual stream download to avoid proxy bottlenecks
-        if self._proxy:
-            self.tiktok = TikTokAPI(proxy=None, cookies=self._cookies)
-
     def run(self):
         """
         Resolves prerequisites and runs the recorder in the selected mode.
@@ -159,7 +150,7 @@ class TikTokRecorder:
         the authenticated user. If any follower is live, it starts recording
         their live stream in a separate process.
         """
-        self._setup()
+        self._setup_with_retry()
 
         if self.mode == Mode.MANUAL:
             self.manual_mode()
@@ -169,6 +160,21 @@ class TikTokRecorder:
 
         elif self.mode == Mode.FOLLOWERS:
             self.followers_mode()
+
+    def _setup_with_retry(self):
+        """In automatic mode, wait out temporary failures during startup too."""
+        while True:
+            try:
+                self._setup()
+                return
+            except (UserLiveError, *_RETRYABLE_ERRORS) as ex:
+                if self.mode != Mode.AUTOMATIC:
+                    raise
+                logger.error(
+                    f"{str(ex).rstrip('.')}. Retrying in {TimeOut.CONNECTION_CLOSED} minutes"
+                )
+                proxy_hint(self._proxy, ex)
+                time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
 
     def manual_mode(self):
         if not self.tiktok.is_room_alive(self.room_id):

@@ -35,9 +35,8 @@ def test_hint_shown_once_for_ip_errors(hints, error):
     recorder.proxy_hint(None, error)
     recorder.proxy_hint(None, error)
 
-    assert len(hints) == 2
+    assert len(hints) == 1
     assert "-proxy" in hints[0]
-    assert "Sponsored" in hints[1] and "TIKTOKREC" in hints[1]
 
 
 def test_hint_skipped_when_proxy_set(hints):
@@ -61,7 +60,7 @@ def _chained(outer, cause):
 def test_hint_shown_for_wrapped_curl_error(hints):
     error = _chained(TikTokRecorderError("lookup failed"), CurlTimeout("timed out"))
     recorder.proxy_hint(None, error)
-    assert len(hints) == 2
+    assert len(hints) == 1
 
 
 def test_hint_skipped_when_tikrec_is_down(hints):
