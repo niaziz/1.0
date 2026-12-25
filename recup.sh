@@ -10,7 +10,14 @@ fi
 user="${1#@}"
 target="${2:-me}"
 here="$(cd "$(dirname "$0")" && pwd)"
-f="live_${user}_$(date +%Y%m%d_%H%M%S)"
+# username_DD, then username_DD_1, username_DD_2 if already taken
+base="${user}_$(date +%d)"
+f="$base"
+n=0
+while [ -e "$f.mp4" ] || [ -e "$f.flv" ] || [ -e "$f.flv.part" ]; do
+  n=$((n + 1))
+  f="${base}_$n"
+done
 src="yt-dlp[default,curl-cffi] @ https://github.com/yt-dlp/yt-dlp/archive/refs/pull/16783/head.tar.gz"
 
 # Ctrl+C stops the recording but lets this script carry on
@@ -30,4 +37,4 @@ if ! ffmpeg -nostdin -loglevel error -i "$f.flv" -c copy "$f.mp4"; then
 fi
 echo "Saved $f.mp4"
 
-caffeinate -is uv run "$here/tg_upload.py" "$f.mp4" --to "$target"
+caffeinate -is uv run "$here/tg_upload.py" "$f.mp4" --to "$target"re

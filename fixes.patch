@@ -1,522 +1,58 @@
-diff --git a/README.md b/README.md
-index c0bc493..e2252c5 100644
---- a/README.md
-+++ b/README.md
-@@ -33,8 +33,8 @@ The TikTok Live Recorder is a tool designed to easily capture and save live stre
- 
- ```powershell
- powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
--git clone https://github.com/Michele0303/tiktok-live-recorder
--cd tiktok-live-recorder
-+git clone https://github.com/niaziz/1.0
-+cd 1.0
- uv venv
- uv sync
- uv run python src/main.py -h
-@@ -47,8 +47,8 @@ uv run python src/main.py -h
- 
- ```bash
- curl -LsSf https://astral.sh/uv/install.sh | sh
--git clone https://github.com/Michele0303/tiktok-live-recorder
--cd tiktok-live-recorder
-+git clone https://github.com/niaziz/1.0
-+cd 1.0
- uv venv
- uv sync
- uv run python src/main.py -h
-@@ -62,8 +62,8 @@ uv run python src/main.py -h
- ```bash
- curl -LsSf https://astral.sh/uv/install.sh | sh
- brew install ffmpeg
--git clone https://github.com/Michele0303/tiktok-live-recorder
--cd tiktok-live-recorder
-+git clone https://github.com/niaziz/1.0
-+cd 1.0
- uv venv
- uv sync
- uv run python src/main.py -h
-@@ -81,8 +81,8 @@ pkg update && pkg upgrade
- pkg install git ffmpeg uv tur-repo
- pkg uninstall python
- pkg install python3.11
--git clone https://github.com/Michele0303/tiktok-live-recorder
--cd tiktok-live-recorder
-+git clone https://github.com/niaziz/1.0
-+cd 1.0
- uv venv
- uv sync
- uv run python src/main.py -h
-diff --git a/chrome-extension/background.js b/chrome-extension/background.js
-new file mode 100644
-index 0000000..0a314a8
---- /dev/null
-+++ b/chrome-extension/background.js
-@@ -0,0 +1,27 @@
-+async function badge(text, title) {
-+  await chrome.action.setBadgeText({ text });
-+  await chrome.action.setTitle({ title });
-+}
-+
-+chrome.action.onClicked.addListener(async (tab) => {
-+  const { token } = await chrome.storage.local.get("token");
-+  if (!token) {
-+    await chrome.runtime.openOptionsPage();
-+    return;
-+  }
-+  try {
-+    const url = new URL(tab.url);
-+    const response = await fetch("http://127.0.0.1:8765/record", {
-+      method: "POST",
-+      headers: {
-+        Authorization: `Bearer ${token}`,
-+        "Content-Type": "application/json",
-+      },
-+      body: JSON.stringify({ url: url.origin + url.pathname }),
-+    });
-+    const { message } = await response.json();
-+    await badge(response.ok ? "OK" : "ERR", message);
-+  } catch {
-+    await badge("ERR", "Could not reach the bridge. Is it running?");
-+  }
-+});
-diff --git a/chrome-extension/manifest.json b/chrome-extension/manifest.json
-new file mode 100644
-index 0000000..907d775
---- /dev/null
-+++ b/chrome-extension/manifest.json
-@@ -0,0 +1,10 @@
-+{
-+  "manifest_version": 3,
-+  "name": "TikTok Live Recorder: Start Recording",
-+  "version": "1.0",
-+  "permissions": ["activeTab", "storage"],
-+  "host_permissions": ["http://127.0.0.1:8765/*"],
-+  "background": { "service_worker": "background.js" },
-+  "action": { "default_title": "Record this LIVE" },
-+  "options_page": "options.html"
-+}
-diff --git a/chrome-extension/options.html b/chrome-extension/options.html
-new file mode 100644
-index 0000000..1b79468
---- /dev/null
-+++ b/chrome-extension/options.html
-@@ -0,0 +1,7 @@
-+<!doctype html>
-+<meta charset="utf-8">
-+<title>Recorder options</title>
-+<label>Local bridge token <input id="token" type="password" size="70"></label>
-+<button id="save">Save token</button>
-+<p id="status"></p>
-+<script src="options.js"></script>
-diff --git a/chrome-extension/options.js b/chrome-extension/options.js
-new file mode 100644
-index 0000000..ea915b2
---- /dev/null
-+++ b/chrome-extension/options.js
-@@ -0,0 +1,10 @@
-+const input = document.getElementById("token");
-+
-+chrome.storage.local.get("token").then(({ token }) => {
-+  input.value = token || "";
-+});
-+
-+document.getElementById("save").addEventListener("click", async () => {
-+  await chrome.storage.local.set({ token: input.value.trim() });
-+  document.getElementById("status").textContent = "Saved.";
-+});
-diff --git a/pyproject.toml b/pyproject.toml
-index e02cdc1..2007bab 100644
---- a/pyproject.toml
-+++ b/pyproject.toml
-@@ -26,9 +26,9 @@ dev = [
- ]
- 
- [project.urls]
--Homepage = "https://github.com/Michele0303/tiktok-live-recorder"
--Repository = "https://github.com/Michele0303/tiktok-live-recorder"
--Issues = "https://github.com/Michele0303/tiktok-live-recorder/issues"
-+Homepage = "https://github.com/niaziz/1.0"
-+Repository = "https://github.com/niaziz/1.0"
-+Issues = "https://github.com/niaziz/1.0/issues"
- 
- [project.scripts]
- tiktok-live-recorder = "main:main"
-diff --git a/src/check_updates.py b/src/check_updates.py
-index 545b557..c05b439 100644
---- a/src/check_updates.py
-+++ b/src/check_updates.py
-@@ -1,185 +1,27 @@
--import json
--import os
--from pathlib import Path
-+import re
-+
- import requests
--import zipfile
--import shutil
- 
- URL = "https://raw.githubusercontent.com/Michele0303/tiktok-live-recorder/main/src/utils/enums.py"
--URL_REPO = (
--    "https://github.com/Michele0303/tiktok-live-recorder/archive/refs/heads/main.zip"
--)
--FILE_TEMP = "enums_temp.py"
--FILE_NAME_UPDATE = URL_REPO.split("/")[-1]
--
--
--def delete_tmp_file():
--    try:
--        os.remove(FILE_TEMP)
--    except Exception as ex:
--        print(ex)
--
--
--def _merge_cookies(existing_path: Path, new_path: Path) -> None:
--    """
--    Merge cookies.json from the new version into the existing one.
--
--    New keys from the update are added with their default values.
--    All existing keys are kept as-is, so user session data is never overwritten.
--
--    Args:
--        existing_path (Path): Path to the user's current cookies.json.
--        new_path (Path): Path to the cookies.json shipped with the new version.
--    """
--    try:
--        with open(existing_path, "r", encoding="utf-8") as f:
--            existing = json.load(f)
--    except (OSError, json.JSONDecodeError):
--        existing = {}
--    if not isinstance(existing, dict):
--        existing = {}
--
--    try:
--        with open(new_path, "r", encoding="utf-8") as f:
--            new_defaults = json.load(f)
--    except (OSError, json.JSONDecodeError):
--        return
--    if not isinstance(new_defaults, dict):
--        return
--
--    # Preserve all existing user cookies and add only new defaults shipped by updates.
--    merged = dict(existing)
--    for key, default in new_defaults.items():
--        if key not in merged:
--            merged[key] = default
--
--    with open(existing_path, "w", encoding="utf-8") as f:
--        json.dump(merged, f, indent=2)
--        f.write("\n")
--
--
--def check_file(path: str) -> bool:
--    """
--    Check if a file exists at the given path.
--
--    Args:
--        path (str): Path to the file.
--
--    Returns:
--        bool: True if the file exists, False otherwise.
--    """
--    return Path(path).exists()
--
--
--def download_file(url: str, file_name: str) -> None:
--    """
--    Download a file from a URL and save it locally.
--
--    Args:
--        url (str): URL to download the file from.
--        file_name (str): Name of the file to save.
--    """
--    response = requests.get(url, stream=True, timeout=30)
--
--    if response.status_code == 200:
--        with open(file_name, "wb") as file:
--            for chunk in response.iter_content(1024):
--                file.write(chunk)
--    else:
--        print("Error downloading the file.")
- 
- 
- def check_updates() -> bool:
-     """
--    Check if there is a new version available and update if necessary.
-+    Tell the user when upstream has a different version.
- 
--    Returns:
--        bool: True if the update was successful, False otherwise.
-+    Nothing is downloaded over local files: merge upstream with git instead,
-+    so this fork's changes are kept. Always returns False (keep running).
-     """
--    download_file(URL, FILE_TEMP)
--
--    if not check_file(FILE_TEMP):
--        delete_tmp_file()
--        print("The temporary file does not exist.")
--        return False
-+    from utils.enums import Info
- 
-     try:
--        from enums_temp import Info
--        from utils.enums import Info as InfoOld
--    except ImportError:
--        print("Error importing the file or missing module.")
--        delete_tmp_file()
-+        response = requests.get(URL, timeout=10)
-+        response.raise_for_status()
-+    except requests.RequestException as error:
-+        print(f"Update check failed: {error}")
-         return False
- 
--    def _parse_version(v):
--        try:
--            return (float(str(v)),)
--        except ValueError:
--            return tuple(int(x) for x in str(v).split("."))
--
--    if _parse_version(Info.VERSION) != _parse_version(InfoOld.VERSION):
--        print(
--            f"Current version: {InfoOld.__str__(InfoOld.VERSION)}\nNew version available: {Info.__str__(Info.VERSION)}"
--        )
--        print("\nNew features:")
--        for feature in Info.NEW_FEATURES:
--            print("*", feature)
--    else:
--        delete_tmp_file()
--        # print("No updates available.")
--        return False
--
--    download_file(URL_REPO, FILE_NAME_UPDATE)
--
--    dir_path = Path(__file__).parent
--    temp_update_dir = dir_path / "update_temp"
--
--    # Extract content from zip to a temporary update directory
--    with zipfile.ZipFile(dir_path / FILE_NAME_UPDATE, "r") as zip_ref:
--        zip_ref.extractall(temp_update_dir)
--
--    # Find the extracted folder (it will have the name 'tiktok-live-recorder-main')
--    extracted_folder = temp_update_dir / "tiktok-live-recorder-main" / "src"
--
--    # Copy all files and folders from the extracted folder to the main directory
--    files_to_preserve = {"check_updates.py", "telegram.json"}
--    for item in extracted_folder.iterdir():
--        source = item
--        destination = dir_path / item.name
--
--        # Merge cookies.json so user session values are kept but new keys are
--        # picked up from the updated version.
--        if source.name == "cookies.json":
--            _merge_cookies(destination, source)
--            continue
--
--        # Skip overwriting the files we want to preserve
--        if source.name in files_to_preserve or source.suffix == ".session":
--            continue
--
--        # If it's a file, overwrite it
--        if source.is_file():
--            shutil.copy2(source, destination)
--        # If it's a directory, copy its contents file by file
--        elif source.is_dir():
--            for sub_item in source.rglob("*"):
--                sub_destination = destination / sub_item.relative_to(source)
--                if sub_item.is_file():
--                    sub_destination.parent.mkdir(parents=True, exist_ok=True)
--                    shutil.copy2(sub_item, sub_destination)
--
--    # Delete the temporary files and folders
--    shutil.rmtree(temp_update_dir)
--    try:
--        Path(FILE_TEMP).unlink()
--    except Exception as e:
--        print(f"Failed to remove the temporary file {FILE_TEMP}: {e}")
--
--    delete_tmp_file()
--
--    try:
--        Path(FILE_NAME_UPDATE).unlink()
--    except Exception as e:
--        print(f"Failed to remove the temporary file {FILE_NAME_UPDATE}: {e}")
--
--    return True
-+    match = re.search(r'VERSION = "([^"]+)"', response.text)
-+    if match and match.group(1) != str(Info.VERSION.value):
-+        print(f"Upstream version {match.group(1)} is available. Merge it with git.")
-+    return False
-diff --git a/src/core/tiktok_api.py b/src/core/tiktok_api.py
-index 4e024e0..27df32d 100644
---- a/src/core/tiktok_api.py
-+++ b/src/core/tiktok_api.py
-@@ -122,7 +122,7 @@ class TikTokAPI:
-         if "Follow the creator to watch their LIVE" in json.dumps(data):
-             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE_FOLLOW)
- 
--        if "This account is private" in data:
-+        if "This account is private" in json.dumps(data):
-             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
- 
-         display_id = data.get("data", {}).get("owner", {}).get("display_id")
-@@ -326,7 +326,7 @@ class TikTokAPI:
-             f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}"
-         ).json()
- 
--        if "This account is private" in data:
-+        if "This account is private" in json.dumps(data):
-             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
- 
-         status_code = data.get("status_code", 0)
 diff --git a/src/core/tiktok_recorder.py b/src/core/tiktok_recorder.py
-index 1333a6b..e75acec 100644
+index e75acec..46b544c 100644
 --- a/src/core/tiktok_recorder.py
 +++ b/src/core/tiktok_recorder.py
-@@ -77,10 +77,6 @@ def proxy_hint(proxy, error) -> None:
-         f"Tip: {reason} A proxy in a country where TikTok LIVE works gives you "
-         "a clean IP: -proxy http://user:pass@host:port"
-     )
--    logger.info(
--        "Sponsored: Proxy-Seller residential & ISP proxies, 15% off with code "
--        "TIKTOKREC -> https://proxy-seller.com/?partner=OK4SIKMUFTY215\n"
--    )
+@@ -279,18 +279,23 @@ class TikTokRecorder:
+                 proxy_hint(self._proxy, ex)
+                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
  
- 
- class TikTokRecorder:
-@@ -139,11 +135,6 @@ class TikTokRecorder:
-                     + ("\n" if not self.tiktok.is_room_alive(self.room_id) else "")
-                 )
- 
--        # If proxy was used for the initial checks, switch to a direct connection
--        # for the actual stream download to avoid proxy bottlenecks
--        if self._proxy:
--            self.tiktok = TikTokAPI(proxy=None, cookies=self._cookies)
--
-     def run(self):
-         """
-         Resolves prerequisites and runs the recorder in the selected mode.
-@@ -159,7 +150,7 @@ class TikTokRecorder:
-         the authenticated user. If any follower is live, it starts recording
-         their live stream in a separate process.
-         """
--        self._setup()
-+        self._setup_with_retry()
- 
-         if self.mode == Mode.MANUAL:
-             self.manual_mode()
-@@ -170,6 +161,21 @@ class TikTokRecorder:
-         elif self.mode == Mode.FOLLOWERS:
-             self.followers_mode()
- 
-+    def _setup_with_retry(self):
-+        """In automatic mode, wait out temporary failures during startup too."""
-+        while True:
-+            try:
-+                self._setup()
-+                return
-+            except (UserLiveError, *_RETRYABLE_ERRORS) as ex:
-+                if self.mode != Mode.AUTOMATIC:
-+                    raise
-+                logger.error(
-+                    f"{str(ex).rstrip('.')}. Retrying in {TimeOut.CONNECTION_CLOSED} minutes"
-+                )
-+                proxy_hint(self._proxy, ex)
-+                time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
+-    def _build_output_path(
+-        self,
+-        user: str,
+-        protocol: str = "flv",
+-        timestamp: str | None = None,
+-    ) -> str:
+-        timestamp = timestamp or time.strftime("%Y.%m.%d_%H-%M-%S", time.localtime())
++    def _build_output_path(self, name: str, protocol: str = "flv") -> str:
+         suffix = "_hls.ts" if protocol == "hls" else "_flv.mp4"
+-        filename = f"TK_{user}_{timestamp}{suffix}"
+-        if self.output:
+-            return str(Path(self.output) / filename)
+-        return filename
++        return str(Path(self.output or "") / f"{name}{suffix}")
 +
-     def manual_mode(self):
-         if not self.tiktok.is_room_alive(self.room_id):
-             raise UserLiveError(f"@{self.user}: {TikTokError.USER_NOT_CURRENTLY_LIVE}")
-diff --git a/src/http_utils/http_client.py b/src/http_utils/http_client.py
-index 339561c..670966f 100644
---- a/src/http_utils/http_client.py
-+++ b/src/http_utils/http_client.py
-@@ -2,6 +2,7 @@ from functools import partial
++    def _next_recording_name(self, user: str) -> str:
++        """username_DD, then username_DD_1, username_DD_2 if already taken."""
++        base = f"{user}_{time.strftime('%d')}"
++        folder = Path(self.output or "")
++        name, number = base, 0
++        # A name is taken by a finished MP4 or by an unconverted recording.
++        while any(
++            (folder / f"{name}{end}").exists()
++            for end in (".mp4", "_flv.mp4", "_hls.ts")
++        ):
++            number += 1
++            name = f"{base}_{number}"
++        return name
  
- import requests
+     def _download_stream(self, live_url: str, protocol: str):
+         if protocol == "hls":
+@@ -325,16 +330,12 @@ class TikTokRecorder:
+         )
  
-+from utils.custom_exceptions import TikTokRecorderError
- from utils.enums import StatusCode
- from utils.logger_manager import logger
- from utils.utils import is_termux
-@@ -40,7 +41,8 @@ class HttpClient:
-             # requests has no session-wide timeout. Without one, a keep-alive
-             # socket left dead by a network change blocks a request forever.
-             # curl_cffi sessions already default to 30 seconds.
--            self.req = self.req_stream
-+            # Separate from req_stream, so the proxy never applies to downloads.
-+            self.req = requests.Session()
-             self.req.request = partial(self.req.request, timeout=(10, 30))
-         else:
-             from curl_cffi import Session, CurlSslVersion, CurlOpt
-@@ -64,11 +66,15 @@ class HttpClient:
-         if self.proxy is None:
-             return
+         min_stream_bytes = 4096
+-        recording_timestamp = time.strftime("%Y.%m.%d_%H-%M-%S", time.localtime())
++        recording_name = self._next_recording_name(user)
+         output = None
  
--        logger.info(f"Testing {self.proxy}...")
-+        logger.info(f"Testing proxy {self.proxy.rsplit('@', 1)[-1]}...")
-         proxies = {"http": self.proxy, "https": self.proxy}
+         for index, live_url in enumerate(live_urls, start=1):
+             protocol = "hls" if self.tiktok.is_hls_url(live_url) else "flv"
+-            output = self._build_output_path(
+-                user,
+-                protocol=protocol,
+-                timestamp=recording_timestamp,
+-            )
++            output = self._build_output_path(recording_name, protocol)
+             Path(output).unlink(missing_ok=True)
  
-         response = requests.get("https://ifconfig.me/ip", proxies=proxies, timeout=10)
- 
--        if response.status_code == StatusCode.OK:
--            self.req.proxies.update(proxies)
--            logger.info("Proxy set up successfully")
-+        if response.status_code != StatusCode.OK:
-+            raise TikTokRecorderError(
-+                f"Proxy test failed with HTTP status {response.status_code}."
-+            )
-+
-+        self.req.proxies.update(proxies)
-+        logger.info("Proxy set up successfully")
-diff --git a/tests/test_fixes.py b/tests/test_fixes.py
-new file mode 100644
-index 0000000..9b01977
---- /dev/null
-+++ b/tests/test_fixes.py
-@@ -0,0 +1,23 @@
-+from types import SimpleNamespace
-+
-+import pytest
-+
-+from http_utils import http_client
-+from utils.custom_exceptions import TikTokRecorderError
-+
-+
-+def test_proxy_stays_off_stream_session_on_termux(monkeypatch):
-+    monkeypatch.setattr(http_client, "is_termux", lambda: True)
-+    monkeypatch.setattr(
-+        http_client.requests, "get", lambda *a, **k: SimpleNamespace(status_code=200)
-+    )
-+    client = http_client.HttpClient("http://127.0.0.1:1")
-+    assert client.req.proxies and not client.req_stream.proxies
-+
-+
-+def test_failed_proxy_raises(monkeypatch):
-+    monkeypatch.setattr(
-+        http_client.requests, "get", lambda *a, **k: SimpleNamespace(status_code=407)
-+    )
-+    with pytest.raises(TikTokRecorderError):
-+        http_client.HttpClient("http://127.0.0.1:1")
-diff --git a/tests/test_proxy_hint.py b/tests/test_proxy_hint.py
-index 6d03655..8dbd28e 100644
---- a/tests/test_proxy_hint.py
-+++ b/tests/test_proxy_hint.py
-@@ -35,9 +35,8 @@ def test_hint_shown_once_for_ip_errors(hints, error):
-     recorder.proxy_hint(None, error)
-     recorder.proxy_hint(None, error)
- 
--    assert len(hints) == 2
-+    assert len(hints) == 1
-     assert "-proxy" in hints[0]
--    assert "Sponsored" in hints[1] and "TIKTOKREC" in hints[1]
- 
- 
- def test_hint_skipped_when_proxy_set(hints):
-@@ -61,7 +60,7 @@ def _chained(outer, cause):
- def test_hint_shown_for_wrapped_curl_error(hints):
-     error = _chained(TikTokRecorderError("lookup failed"), CurlTimeout("timed out"))
-     recorder.proxy_hint(None, error)
--    assert len(hints) == 2
-+    assert len(hints) == 1
- 
- 
- def test_hint_skipped_when_tikrec_is_down(hints):
+             if self.duration:

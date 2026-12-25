@@ -279,18 +279,23 @@ class TikTokRecorder:
                 proxy_hint(self._proxy, ex)
                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
 
-    def _build_output_path(
-        self,
-        user: str,
-        protocol: str = "flv",
-        timestamp: str | None = None,
-    ) -> str:
-        timestamp = timestamp or time.strftime("%Y.%m.%d_%H-%M-%S", time.localtime())
+    def _build_output_path(self, name: str, protocol: str = "flv") -> str:
         suffix = "_hls.ts" if protocol == "hls" else "_flv.mp4"
-        filename = f"TK_{user}_{timestamp}{suffix}"
-        if self.output:
-            return str(Path(self.output) / filename)
-        return filename
+        return str(Path(self.output or "") / f"{name}{suffix}")
+
+    def _next_recording_name(self, user: str) -> str:
+        """username_DD, then username_DD_1, username_DD_2 if already taken."""
+        base = f"{user}_{time.strftime('%d')}"
+        folder = Path(self.output or "")
+        name, number = base, 0
+        # A name is taken by a finished MP4 or by an unconverted recording.
+        while any(
+            (folder / f"{name}{end}").exists()
+            for end in (".mp4", "_flv.mp4", "_hls.ts")
+        ):
+            number += 1
+            name = f"{base}_{number}"
+        return name
 
     def _download_stream(self, live_url: str, protocol: str):
         if protocol == "hls":
@@ -325,16 +330,12 @@ class TikTokRecorder:
         )
 
         min_stream_bytes = 4096
-        recording_timestamp = time.strftime("%Y.%m.%d_%H-%M-%S", time.localtime())
+        recording_name = self._next_recording_name(user)
         output = None
 
         for index, live_url in enumerate(live_urls, start=1):
             protocol = "hls" if self.tiktok.is_hls_url(live_url) else "flv"
-            output = self._build_output_path(
-                user,
-                protocol=protocol,
-                timestamp=recording_timestamp,
-            )
+            output = self._build_output_path(recording_name, protocol)
             Path(output).unlink(missing_ok=True)
 
             if self.duration:
