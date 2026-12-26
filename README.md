@@ -168,6 +168,13 @@ ends. Recordings are kept in `OUTPUT_DIR`.
 
 ### Recording Modes
 
+### When TikTok blocks the lookup
+
+If TikTok refuses to say whether someone is live, the recorder reads their live
+page instead. If that is refused too, it opens the page in the Chrome, Edge, Brave
+or Chromium on your computer, in the background with an empty profile, which can
+pass TikTok's "Please wait" check. A full IP or country block still needs a proxy.
+
 ### Proxy
 
 TikTok LIVE is unavailable in some countries. Point `-proxy` at an HTTP proxy

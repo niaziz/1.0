@@ -51,6 +51,7 @@ def build_api(*responses):
 
 def build_room_id_api(*responses):
     api = build_api(*responses)
+    api._proxy = None
     api.BASE_URL = "https://www.tiktok.com"
     api.TIKREC_API = "https://tikrec.com"
     return api
@@ -244,6 +245,7 @@ def test_tikrec_failure_suggests_manual_room_id(monkeypatch):
         FakeResponse({}, status_code=522),
     )
     monkeypatch.setattr("core.tiktok_api.time.sleep", lambda _: None)
+    monkeypatch.setattr("core.tiktok_api.load_page", lambda *a: None)
 
     with pytest.raises(TikRecUnavailableError, match=r"-room_id <ROOM_ID>"):
         api.get_room_id_from_user("creator")

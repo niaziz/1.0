@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlparse
 
 from http_utils.http_client import HttpClient
+from utils.browser import load_page
 from utils.enums import StatusCode, TikTokError
 from utils.logger_manager import logger
 from utils.custom_exceptions import (
@@ -25,6 +26,20 @@ def _default_rank(sdk_key):
     return -len(_QUALITY_ORDER)
 
 
+def _find_user(data, name):
+    """The object describing this user, from anywhere in a page's JSON."""
+    pending = [data]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if "roomId" in item and str(item.get("uniqueId")).lower() == name.lower():
+                return item
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return None
+
+
 class TikTokAPI:
     ACTIVE_ROOM_STATUSES = {"2", "3"}
     TIKREC_MAX_ATTEMPTS = 3
@@ -36,6 +51,7 @@ class TikTokAPI:
         self.API_URL = "https://www.tiktok.com/api-live/user/room/"
         self.TIKREC_API = "https://tikrec.com"
 
+        self._proxy = proxy
         self.http_client = HttpClient(proxy, cookies).req
         self._http_client_stream = HttpClient(proxy, cookies).req_stream
 
@@ -218,7 +234,52 @@ class TikTokAPI:
         ) from last_error
 
     def get_room_id_from_user(self, user: str) -> str | None:
-        """Given a username, get the room_id."""
+        """
+        Given a username, get the room_id.
+        When the API lookup is refused, read it from the live page instead.
+        """
+        try:
+            return self._get_room_id_from_api(user)
+        except (UserLiveError, TikRecUnavailableError):
+            page_user = self._get_user_from_live_page(user)
+            if page_user is None:
+                raise
+            return page_user["roomId"] or None
+
+    def _get_user_from_live_page(self, user: str) -> dict | None:
+        """Read the user from the live page: a plain request, then a real browser."""
+        url = f"{self.BASE_URL}/@{user}/live"
+
+        def plain_request():
+            return self.http_client.get(url).text
+
+        def browser():
+            logger.info("Opening the live page in a browser...")
+            return load_page(url, self._proxy)
+
+        logger.info("The lookup failed. Reading the live page instead...")
+        for load in (plain_request, browser):
+            try:
+                content = load()
+            except Exception as error:
+                logger.warning(f"Could not read the live page: {error}")
+                continue
+            for script in re.findall(
+                r"<script[^>]*application/json[^>]*>(.*?)</script>",
+                content or "",
+                re.DOTALL,
+            ):
+                try:
+                    found = _find_user(json.loads(script), user)
+                except ValueError:
+                    continue
+                if found:
+                    logger.info("Found the user on the live page.")
+                    return found
+        logger.warning("The live page did not show the user either.")
+        return None
+
+    def _get_room_id_from_api(self, user: str) -> str | None:
         signed_url = self._tikrec_get_room_id_signed_url(user)
 
         response = self.http_client.get(signed_url)
