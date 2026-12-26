@@ -15,6 +15,16 @@ from utils.custom_exceptions import (
 )
 
 
+# Best first; used when TikTok does not say how its qualities rank. "ao" is audio only.
+_QUALITY_ORDER = ("origin", "uhd_60", "uhd", "hd_60", "hd", "sd", "ld", "ao")
+
+
+def _default_rank(sdk_key):
+    if sdk_key in _QUALITY_ORDER:
+        return -_QUALITY_ORDER.index(sdk_key)
+    return -len(_QUALITY_ORDER)
+
+
 class TikTokAPI:
     ACTIVE_ROOM_STATUSES = {"2", "3"}
     TIKREC_MAX_ATTEMPTS = 3
@@ -135,6 +145,12 @@ class TikTokAPI:
         """
         Given a url, get user and room_id.
         """
+        # Without "www", TikTok answers with a redirect to it.
+        live_url = re.sub(
+            r"^(?:https?://)?(?:m\.)?tiktok\.com",
+            "https://www.tiktok.com",
+            live_url,
+        )
         response = self.http_client.get(live_url, allow_redirects=False)
         content = response.text
         user = None
@@ -236,7 +252,9 @@ class TikTokAPI:
             "screen_height=1080&screen_width=1920&tz_name=Europe%2FRome&user_is_login=true&"
             "verifyFp=verify_mh4yf0uq_rdjp1Xwt_OoTk_4Jrf_AS8H_sp31opbnJFre&webcast_language=it-IT&"
             "msToken=GphHoLvRR4QxA5AWVwDkrs3AbumoK5H8toE8LVHtj6cce3ToGdXhMfvDWzOXG-0GXUWoaGVHrwGNA4k_NnjuFFnHgv2S5eMjsvtkAhwMPa13xLmvP7tumx0KreFjPwTNnOj-BvAkPdO5Zrev3hoFBD9lHVo=&X-Bogus=&X-Gnarly="
-        ).cookies["msToken"]
+        ).cookies.get("msToken")
+        if not ms_token:
+            raise TikTokRecorderError("TikTok sent no msToken for the followers list.")
 
         while has_more:
             url = (
@@ -350,19 +368,16 @@ class TikTokAPI:
         ):
             raise UserLiveError(TikTokError.USER_NOT_CURRENTLY_LIVE)
 
-        stream_url = room_data.get("stream_url", {})
-
-        sdk_data_str = (
-            stream_url.get("live_core_sdk_data", {})
-            .get("pull_data", {})
-            .get("stream_data")
-        )
+        # TikTok sends null for the parts a stream does not have.
+        stream_url = room_data.get("stream_url") or {}
+        pull_data = (stream_url.get("live_core_sdk_data") or {}).get("pull_data") or {}
+        sdk_data_str = pull_data.get("stream_data")
         candidates = []
         if not sdk_data_str:
             logger.warning(
                 "No SDK stream data found. Falling back to legacy URLs. Consider contacting the developer to update the code."
             )
-            flv_pull_url = stream_url.get("flv_pull_url", {})
+            flv_pull_url = stream_url.get("flv_pull_url") or {}
             for key in ("FULL_HD1", "HD1", "SD2", "SD1"):
                 self._add_live_url_candidate(candidates, flv_pull_url.get(key))
             self._add_live_url_candidate(candidates, stream_url.get("hls_pull_url"))
@@ -370,30 +385,26 @@ class TikTokAPI:
             return candidates
 
         # Extract stream options
-        sdk_data = json.loads(sdk_data_str).get("data", {})
-        qualities = (
-            stream_url.get("live_core_sdk_data", {})
-            .get("pull_data", {})
-            .get("options", {})
-            .get("qualities", [])
-        )
+        sdk_data = json.loads(sdk_data_str).get("data") or {}
+        qualities = (pull_data.get("options") or {}).get("qualities") or []
         if not qualities:
-            logger.warning("No qualities found in the stream data. Returning None.")
-            return candidates
+            logger.warning("No qualities found in the stream data. Guessing the order.")
         level_map = {q["sdk_key"]: q["level"] for q in qualities}
 
         ordered_sdk_keys = sorted(
-            sdk_data.keys(), key=lambda key: level_map.get(key, -1), reverse=True
+            sdk_data,
+            key=lambda key: (level_map.get(key, -1), _default_rank(key)),
+            reverse=True,
         )
         for sdk_key in ordered_sdk_keys:
             entry = sdk_data[sdk_key]
-            stream_main = entry.get("main", {})
+            stream_main = (entry or {}).get("main") or {}
             self._add_live_url_candidate(candidates, stream_main.get("flv"))
             self._add_live_url_candidate(
                 candidates, stream_main.get("hls") or stream_main.get("m3u8")
             )
 
-        flv_pull_url = stream_url.get("flv_pull_url", {})
+        flv_pull_url = stream_url.get("flv_pull_url") or {}
         for key in ("FULL_HD1", "HD1", "SD2", "SD1"):
             self._add_live_url_candidate(candidates, flv_pull_url.get(key))
         self._add_live_url_candidate(candidates, stream_url.get("hls_pull_url"))

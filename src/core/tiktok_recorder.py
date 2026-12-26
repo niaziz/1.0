@@ -5,7 +5,8 @@ from http.client import HTTPException
 from pathlib import Path
 from threading import Event, Thread
 
-from requests import RequestException
+from requests import HTTPError, RequestException
+from requests.exceptions import InvalidSchema, InvalidURL, MissingSchema
 
 from core.tiktok_api import TikTokAPI
 from utils.logger_manager import logger
@@ -35,6 +36,14 @@ _TRANSIENT_ERRORS = _NETWORK_ERRORS + (json.JSONDecodeError,)
 
 # Transient failures the automatic and followers loops wait out and retry.
 _RETRYABLE_ERRORS = _TRANSIENT_ERRORS + (TikRecUnavailableError,)
+
+# A stream URL that answers with an HTTP error or cannot be opened at all. These
+# belong to the URL, unlike the network errors above.
+_BAD_URL_ERRORS = (HTTPError, InvalidSchema, InvalidURL, MissingSchema)
+# How often in a row a URL may fail that way, 2 s apart: before any video another
+# URL is tried soon, but a recording in progress waits a minute for the stream.
+_MAX_REFUSALS = 3
+_MAX_REFUSALS_RECORDING = 30
 
 _BLOCKED_ERRORS = tuple(
     str(e)
@@ -103,6 +112,8 @@ class TikTokRecorder:
         self._cookies = config.cookies
         # Set on Ctrl+C in followers mode to stop the recording threads.
         self._stop_event = Event()
+        # Set when Ctrl+C ended a recording, so automatic mode exits after it.
+        self._stopped_by_user = False
 
     def _setup(self):
         """Resolve user/room data and validate prerequisites via network calls."""
@@ -150,6 +161,7 @@ class TikTokRecorder:
         the authenticated user. If any follower is live, it starts recording
         their live stream in a separate process.
         """
+        self._create_output_dir()
         self._setup_with_retry()
 
         if self.mode == Mode.MANUAL:
@@ -160,6 +172,10 @@ class TikTokRecorder:
 
         elif self.mode == Mode.FOLLOWERS:
             self.followers_mode()
+
+    def _create_output_dir(self):
+        if self.output:
+            Path(self.output).mkdir(parents=True, exist_ok=True)
 
     def _setup_with_retry(self):
         """In automatic mode, wait out temporary failures during startup too."""
@@ -187,6 +203,8 @@ class TikTokRecorder:
             try:
                 self.room_id = self.tiktok.get_room_id_from_user(self.user)
                 self.manual_mode()
+                if self._stopped_by_user:
+                    return
 
             except (UserLiveError, LiveNotFound) as ex:
                 logger.info(ex)
@@ -208,18 +226,40 @@ class TikTokRecorder:
         try:
             self._watch_followers(active_recordings)
         except KeyboardInterrupt:
-            # Recording threads never see Ctrl+C, and as daemons they would die
-            # with the process and leave raw files: stop them and let them convert.
-            running = [t for t in active_recordings.values() if t.is_alive()]
-            logger.info(f"Stopping {len(running)} recording(s)...")
-            self._stop_event.set()
-            for thread in running:
-                thread.join()
+            self._finish_recordings(active_recordings)
+        except Exception:
+            self._finish_recordings(active_recordings)
+            raise
+
+    def _finish_recordings(self, active_recordings):
+        # Recording threads never see Ctrl+C, and as daemons they would die
+        # with the process and leave raw files: stop them and let them convert.
+        running = [t for t in active_recordings.values() if t.is_alive()]
+        logger.info(f"Stopping {len(running)} recording(s)...")
+        self._stop_event.set()
+        for thread in running:
+            thread.join()
 
     def _watch_followers(self, active_recordings):
+        list_loaded = False
         while True:
             try:
-                followers = self.tiktok.get_followers_list(self.sec_uid)
+                try:
+                    followers = self.tiktok.get_followers_list(self.sec_uid)
+                except (UserLiveError, LiveNotFound, *_RETRYABLE_ERRORS):
+                    raise
+                except TikTokRecorderError as ex:
+                    # On the first try the cookies are probably wrong. Once the
+                    # list has loaded, a bad answer is temporary.
+                    if not list_loaded:
+                        raise
+                    logger.error(
+                        f"{str(ex).rstrip('.')}. Retrying in "
+                        f"{TimeOut.CONNECTION_CLOSED} minutes"
+                    )
+                    time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
+                    continue
+                list_loaded = True
 
                 for follower in followers:
                     if follower in active_recordings:
@@ -307,13 +347,13 @@ class TikTokRecorder:
             )
         return self.tiktok.download_flv_stream(live_url)
 
-    @staticmethod
-    def _stopped_while_waiting(seconds) -> bool:
+    def _stopped_while_waiting(self, seconds) -> bool:
         """Wait before a retry. Ctrl+C here must still convert the recording."""
         try:
             time.sleep(seconds)
         except KeyboardInterrupt:
             logger.info("Recording stopped by user.")
+            self._stopped_by_user = True
             return True
         return False
 
@@ -330,6 +370,7 @@ class TikTokRecorder:
         )
 
         min_stream_bytes = 4096
+        self._create_output_dir()
         recording_name = self._next_recording_name(user)
         output = None
 
@@ -361,6 +402,8 @@ class TikTokRecorder:
                 closed_after = None
                 # Server closes in a row that came within 5 s of connecting.
                 quick_closes = 0
+                # Times in a row the URL was refused.
+                refusals = 0
                 while not stop_recording:
                     try:
                         # Followers mode sets this on Ctrl+C and joins the
@@ -416,6 +459,7 @@ class TikTokRecorder:
                         stream_ended = False
                         try:
                             for chunk in stream:
+                                refusals = 0
                                 buffer.extend(chunk)
                                 bytes_written += len(chunk)
                                 if len(buffer) >= buffer_size:
@@ -469,12 +513,26 @@ class TikTokRecorder:
                                 TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE
                             )
 
+                    except _BAD_URL_ERRORS as ex:
+                        refusals += 1
+                        limit = (
+                            _MAX_REFUSALS_RECORDING
+                            if bytes_written >= min_stream_bytes
+                            else _MAX_REFUSALS
+                        )
+                        if refusals >= limit:
+                            logger.error(f"Giving up on this stream URL: {ex}")
+                            break
+                        logger.warning(f"Stream refused, retrying: {ex}")
+                        stop_recording = self._stopped_while_waiting(2)
+
                     except _TRANSIENT_ERRORS as ex:
                         logger.warning(f"Network hiccup, retrying: {ex}")
                         stop_recording = self._stopped_while_waiting(2)
 
                     except KeyboardInterrupt:
                         logger.info("Recording stopped by user.")
+                        self._stopped_by_user = True
                         stop_recording = True
 
                     except Exception as ex:
@@ -517,8 +575,7 @@ class TikTokRecorder:
         )
 
         self._send_telegram_notification(
-            f"✅ @{user}'s LIVE ended. Recording saved: "
-            f"{Path(mp4_file or output).name}"
+            f"✅ @{user}'s LIVE ended. Recording saved: {Path(mp4_file or output).name}"
         )
 
         if self.use_telegram and mp4_file:
@@ -533,7 +590,10 @@ class TikTokRecorder:
                 )
                 return
 
-            Telegram().upload(mp4_file)
+            try:
+                Telegram().upload(mp4_file)
+            except Exception as ex:  # e.g. telegram.json is not filled in
+                logger.error(f"Telegram upload failed, {mp4_file} is kept: {ex}")
 
     def _send_telegram_notification(self, message: str) -> None:
         if self.telegram_notifier is None:

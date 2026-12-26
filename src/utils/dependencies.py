@@ -3,6 +3,7 @@ import platform
 from subprocess import SubprocessError
 
 from .logger_manager import logger
+from .utils import is_termux
 
 
 def check_ffmpeg_binary(ffmpeg_path="ffmpeg"):
@@ -21,18 +22,20 @@ def check_ffmpeg_binary(ffmpeg_path="ffmpeg"):
 def install_ffmpeg_binary():
     try:
         logger.error("Please, install FFmpeg with this command:")
-        if platform.system().lower() == "linux":
+        if is_termux():
+            logger.info("pkg install ffmpeg")
+
+        elif platform.system().lower() == "linux":
             import distro
 
-            linux_family = distro.like()
-            if linux_family == "debian":
+            # ID_LIKE is empty on Debian, Fedora and Arch, and may hold several.
+            linux_family = f"{distro.id()} {distro.like()}".split()
+            if "debian" in linux_family:
                 logger.info("sudo apt install ffmpeg")
-            elif linux_family == "redhat":
+            elif "fedora" in linux_family or "rhel" in linux_family:
                 logger.info("sudo dnf install ffmpeg / sudo yum install ffmpeg")
-            elif linux_family == "arch":
+            elif "arch" in linux_family:
                 logger.info("sudo pacman -S ffmpeg")
-            elif linux_family == "":  # Termux
-                logger.info("pkg install ffmpeg")
             else:
                 logger.info(f"Distro linux not supported (family: {linux_family})")
 
@@ -91,8 +94,6 @@ def check_argparse_library():
 
 def check_curl_cffi_library():
     try:
-        from .utils import is_termux
-
         if is_termux():
             return True
 

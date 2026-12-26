@@ -5,7 +5,7 @@ class Regex(Enum):
     def __str__(self):
         return str(self.value)
 
-    IS_TIKTOK_LIVE = r".*www\.tiktok\.com.*|.*vm\.tiktok\.com.*"
+    IS_TIKTOK_LIVE = r"(?:https?://)?(?:(?:www|m|vm|vt)\.)?tiktok\.com(?:[/?#]|$)"
 
 
 class TimeOut(IntEnum):

@@ -74,7 +74,11 @@ class Telegram:
                     ),
                     parse_mode="html",
                     force_document=True,
-                    progress_callback=lambda sent, total: print(f"\r[{'#' * (sent * 30 // total):<30}] {sent * 100 // total}%  {sent / 1048576:.0f}/{total / 1048576:.0f} MB", end="\n" if sent == total else "", flush=True),
+                    progress_callback=lambda sent, total: print(
+                        f"\r[{'#' * (sent * 30 // total):<30}] {sent * 100 // total}%  {sent / 1048576:.0f}/{total / 1048576:.0f} MB",
+                        end="\n" if sent == total else "",
+                        flush=True,
+                    ),
                 )
 
                 logger.info("File successfully uploaded to Telegram.\n")

@@ -140,7 +140,10 @@ def validate_and_parse_args():
             )
 
     if args.user:
-        args.user = [u.lstrip("@").strip() for u in args.user.split(",") if u.strip()]
+        users = [u.strip().lstrip("@").strip() for u in args.user.split(",")]
+        args.user = [u for u in users if u]
+        if not args.user:
+            raise ArgsParseError("The -user value does not contain a username.")
 
     if args.user and len(args.user) > 1 and (args.room_id or args.url):
         raise ArgsParseError(

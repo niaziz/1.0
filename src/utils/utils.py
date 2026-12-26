@@ -38,10 +38,10 @@ def is_termux() -> bool:
     Returns:
         bool: True if running in Termux, False otherwise.
     """
-    import distro
-    import platform
-
-    return platform.system().lower() == "linux" and distro.like() == ""
+    # Debian, Fedora and Arch have no ID_LIKE either, so the distro can't tell.
+    return "TERMUX_VERSION" in os.environ or "com.termux" in os.environ.get(
+        "PREFIX", ""
+    )
 
 
 def is_windows() -> bool:
