@@ -575,8 +575,7 @@ class TikTokRecorder:
         )
 
         self._send_telegram_notification(
-            f"✅ @{user}'s LIVE ended. Recording saved: "
-            f"{Path(mp4_file or output).name}"
+            f"✅ @{user}'s LIVE ended. Recording saved: {Path(mp4_file or output).name}"
         )
 
         if self.use_telegram and mp4_file:

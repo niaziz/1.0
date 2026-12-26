@@ -7,6 +7,7 @@
 uv run tg_upload.py video.mp4             -> your Saved Messages
 uv run tg_upload.py *.mp4 --to @mychannel -> a channel or chat
 """
+
 import argparse
 import json
 import os
@@ -37,7 +38,9 @@ def progress(sent, total):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("files", nargs="+", type=Path)
-    p.add_argument("--to", default="me", help="@channel or chat (default: Saved Messages)")
+    p.add_argument(
+        "--to", default="me", help="@channel or chat (default: Saved Messages)"
+    )
     args = p.parse_args()
 
     cfg = load_config()

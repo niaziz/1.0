@@ -38,8 +38,17 @@ def start(user):
         print("Already running. Type stop first.")
         return
     OUTPUT.mkdir(exist_ok=True)
-    args = ["-user", user, "-mode", "automatic", "-automatic_interval", "1",
-            "-output", str(OUTPUT), "-no-update-check"]
+    args = [
+        "-user",
+        user,
+        "-mode",
+        "automatic",
+        "-automatic_interval",
+        "1",
+        "-output",
+        str(OUTPUT),
+        "-no-update-check",
+    ]
     options = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
         if WINDOWS
@@ -47,8 +56,12 @@ def start(user):
     )
     with LOG.open("a") as log:
         recorder = subprocess.Popen(
-            [sys.executable, "-c", LAUNCH, *args], cwd=ROOT,
-            stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options,
+            [sys.executable, "-c", LAUNCH, *args],
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            **options,
         )
     print(f"Watching {user}. Recording starts when they are LIVE. Details: {LOG.name}")
 
@@ -70,7 +83,8 @@ def stop():
 def finished_videos():
     """MP4s with no raw file beside them, oldest first."""
     videos = [
-        path for path in OUTPUT.glob("*.mp4")
+        path
+        for path in OUTPUT.glob("*.mp4")
         if not path.name.endswith("_flv.mp4")
         and not (OUTPUT / f"{path.stem}_flv.mp4").exists()
         and not (OUTPUT / f"{path.stem}_hls.ts").exists()

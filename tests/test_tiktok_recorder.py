@@ -146,9 +146,7 @@ def test_start_recording_uses_flv_downloader(monkeypatch, tmp_path):
         RecorderConfig(mode=Mode.MANUAL, cookies={}, output=str(tmp_path))
     )
     notifications = []
-    recorder.telegram_notifier = SimpleNamespace(
-        send_message=notifications.append
-    )
+    recorder.telegram_notifier = SimpleNamespace(send_message=notifications.append)
     fake_api = FakeRecordingTikTokAPI(
         ["https://cdn.example/live.flv"],
         [True, False],
