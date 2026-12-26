@@ -204,3 +204,35 @@ def test_automatic_interval_less_than_one(monkeypatch):
         match="Incorrect automatic_interval value. Must be one minute or more.",
     ):
         validate_and_parse_args()
+
+
+def test_spaces_before_at_signs_are_removed(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["tiktok-live-recorder", "-user", "a, @b"])
+    args, _ = validate_and_parse_args()
+    assert args.user == ["a", "b"]
+
+
+@pytest.mark.parametrize("value", [",", " @ "])
+def test_user_without_a_name_is_rejected(monkeypatch, value):
+    monkeypatch.setattr(sys, "argv", ["tiktok-live-recorder", "-user", value])
+    with pytest.raises(ArgsParseError, match="does not contain a username"):
+        validate_and_parse_args()
+
+
+@pytest.mark.parametrize(
+    "url, valid",
+    [
+        ("https://tiktok.com/@a/live", True),
+        ("https://vt.tiktok.com/ZSabc/", True),
+        ("https://vm.tiktok.com/ZSabc/", True),
+        ("https://nottiktok.com/@a/live", False),
+        ("https://tiktok.com.example/@a/live", False),
+    ],
+)
+def test_tiktok_hosts(monkeypatch, url, valid):
+    monkeypatch.setattr(sys, "argv", ["tiktok-live-recorder", "-url", url])
+    if valid:
+        validate_and_parse_args()
+    else:
+        with pytest.raises(ArgsParseError):
+            validate_and_parse_args()

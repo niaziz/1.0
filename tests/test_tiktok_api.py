@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -289,3 +290,48 @@ def test_get_live_url_candidates_returns_ordered_unique_streams():
         "https://cdn/audio.flv",
         "https://cdn/sd.flv",
     ]
+
+
+def _live_urls(stream_url):
+    return build_api({"data": {"status": 2, "stream_url": stream_url}}).get_live_urls(
+        "1"
+    )
+
+
+def test_null_sdk_data_falls_back_to_legacy_urls():
+    assert _live_urls(
+        {"live_core_sdk_data": None, "flv_pull_url": {"HD1": "https://cdn/a.flv"}}
+    ) == ["https://cdn/a.flv"]
+
+
+def test_null_stream_url_gives_no_urls():
+    assert _live_urls(None) == []
+
+
+def test_missing_qualities_keep_every_url_with_audio_last():
+    data = {
+        key: {"main": {"flv": f"https://cdn/{key}.flv"}}
+        for key in ("ao", "sd", "origin", "hd")
+    }
+    urls = _live_urls(
+        {
+            "live_core_sdk_data": {
+                "pull_data": {"stream_data": json.dumps({"data": data})}
+            },
+            "flv_pull_url": {"HD1": "https://cdn/legacy.flv"},
+        }
+    )
+    assert urls == [
+        f"https://cdn/{name}.flv" for name in ("origin", "hd", "sd", "ao", "legacy")
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["https://", "https://m.", ""])
+def test_url_without_www_is_requested_with_it(monkeypatch, prefix):
+    api = build_room_id_api({})
+    monkeypatch.setattr(api, "get_room_id_from_user", lambda user: "123")
+
+    result = api.get_room_and_user_from_url(f"{prefix}tiktok.com/@creator/live")
+
+    assert result == ("creator", "123")
+    assert api.http_client.urls == ["https://www.tiktok.com/@creator/live"]

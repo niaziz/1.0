@@ -1,3 +1,4 @@
+import itertools
 import json
 import logging
 import subprocess
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
+import requests
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
@@ -804,3 +806,158 @@ def test_recorder_loads_without_telethon():
     # telethon is only needed for -telegram (#502).
     code = "import sys; sys.modules['telethon'] = None; import core.tiktok_recorder"
     subprocess.run([sys.executable, "-c", code], cwd=SRC, check=True)
+
+
+class RefusedAPI(FakeRecordingTikTokAPI):
+    """The URLs in `refused` answer with an HTTP 404."""
+
+    def __init__(self, live_urls, alive_results, refused):
+        super().__init__(live_urls, alive_results)
+        self.refused = refused
+
+    def download_flv_stream(self, live_url):
+        if live_url in self.refused:
+            self.flv_downloads.append(live_url)
+            raise requests.HTTPError("404 Client Error")
+        yield from super().download_flv_stream(live_url)
+
+
+def test_refused_url_makes_way_for_the_next_one(monkeypatch, tmp_path):
+    fake_api = RefusedAPI(TWO_URLS, [True] * 4 + [False], TWO_URLS[:1])
+    recorder, converted = _manual_recorder(monkeypatch, tmp_path, fake_api)
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+
+    recorder.start_recording("creator", "123")
+
+    assert fake_api.flv_downloads == [TWO_URLS[0]] * 3 + [TWO_URLS[1]]
+    assert len(converted) == 1
+
+
+def test_url_refused_mid_recording_is_retried_then_the_video_is_kept(
+    monkeypatch, tmp_path
+):
+    fake_api = RefusedAPI(TWO_URLS, itertools.repeat(True), [])
+    recorder, converted = _manual_recorder(monkeypatch, tmp_path, fake_api)
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+    download = fake_api.download_flv_stream
+
+    def refuse_after_first(live_url):
+        yield from download(live_url)
+        fake_api.refused = TWO_URLS
+
+    fake_api.download_flv_stream = refuse_after_first
+
+    recorder.start_recording("creator", "123")
+
+    assert fake_api.flv_downloads == TWO_URLS[:1] * 31
+    assert Path(converted[0]).stat().st_size == 4096
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), CurlTimeout("timed out")])
+def test_ctrl_c_while_recording_ends_automatic_mode(monkeypatch, tmp_path, error):
+    class CtrlCAPI(FakeRecordingTikTokAPI):
+        def get_room_id_from_user(self, user):
+            return "123"
+
+        def download_flv_stream(self, live_url):
+            yield from super().download_flv_stream(live_url)
+            raise error
+
+    fake_api = CtrlCAPI(TWO_URLS, itertools.repeat(True))
+    recorder, converted = _manual_recorder(monkeypatch, tmp_path, fake_api)
+    recorder.mode = Mode.AUTOMATIC
+
+    def ctrl_c(seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", ctrl_c)
+
+    recorder.automatic_mode()
+
+    assert len(fake_api.flv_downloads) == 1
+    assert len(converted) == 1
+
+
+def _followers_recorder(answers):
+    """A recorder whose recordings run until they are told to stop."""
+    recorder = TikTokRecorder(RecorderConfig(mode=Mode.FOLLOWERS, cookies={}))
+    recorder.sec_uid = "sec_uid"
+    recorder.tiktok = LiveFollowersAPI()
+    answers = iter(answers)
+
+    def get_followers_list(sec_uid):
+        answer = next(answers)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    recorder.tiktok.get_followers_list = get_followers_list
+    finished = []
+    recorder.start_recording = lambda user, room_id: finished.append(
+        (user, recorder._stop_event.wait(timeout=5))
+    )
+    return recorder, finished
+
+
+def test_followers_mode_survives_a_bad_followers_answer(monkeypatch):
+    recorder, finished = _followers_recorder(
+        [
+            ["alice"],
+            TikTokRecorderError("Empty response."),
+            ["bob"],
+            KeyboardInterrupt(),
+        ]
+    )
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+
+    recorder.followers_mode()
+
+    assert sorted(finished) == [("alice", True), ("bob", True)]
+
+
+def test_followers_mode_reports_a_list_that_never_loaded(monkeypatch):
+    recorder, _ = _followers_recorder([TikTokRecorderError("Empty response.")])
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(TikTokRecorderError, match="Empty response"):
+        recorder.followers_mode()
+
+
+def test_followers_mode_finishes_recordings_before_a_crash(monkeypatch):
+    recorder, finished = _followers_recorder([["alice"], ValueError("boom")])
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(ValueError, match="boom"):
+        recorder.followers_mode()
+
+    assert finished == [("alice", True)]
+
+
+def test_run_creates_the_output_directory(monkeypatch, tmp_path):
+    output = tmp_path / "new" / "folder"
+    recorder = TikTokRecorder(
+        RecorderConfig(mode=Mode.MANUAL, cookies={}, output=str(output))
+    )
+    monkeypatch.setattr(recorder, "_setup", lambda: None)
+    monkeypatch.setattr(recorder, "manual_mode", lambda: None)
+
+    recorder.run()
+
+    assert output.is_dir()
+
+
+def test_blank_telegram_config_does_not_stop_the_recorder(monkeypatch, tmp_path):
+    fake_api = FakeRecordingTikTokAPI(TWO_URLS, [True, False])
+    recorder, _ = _manual_recorder(monkeypatch, tmp_path, fake_api)
+    recorder.use_telegram = True
+    monkeypatch.setattr(
+        VideoManagement, "convert_to_mp4", lambda file, bitrate, ffmpeg_path: "a.mp4"
+    )
+    monkeypatch.setattr(
+        upload.telegram,
+        "read_telegram_config",
+        lambda: {"api_id": "", "api_hash": "", "chat_id": "me"},
+    )
+    monkeypatch.chdir(tmp_path)
+
+    recorder.start_recording("creator", "123")
