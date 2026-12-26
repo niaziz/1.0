@@ -12,7 +12,7 @@ OUTPUT = ROOT / "recordings"
 LOG = ROOT / "recorder.log"
 WINDOWS = os.name == "nt"
 
-# On Windows, stop sends Ctrl+Break: treat it like Ctrl+C so the file converts.
+# On Windows, stop sends Ctrl+Break: treat it like Ctrl+C so the video is finished.
 LAUNCH = (
     "import runpy, signal, sys;"
     "hasattr(signal, 'SIGBREAK') and "
@@ -70,42 +70,54 @@ def stop():
     if not running():
         print("Nothing is running.")
         return
-    print("Stopping and converting, please wait...")
+    print("Stopping and finishing the video, please wait...")
     recorder.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGINT)
     while running():
         try:
             recorder.wait()
         except KeyboardInterrupt:
-            print("Still converting, please wait.")
+            print("Still finishing the video, please wait.")
     print("Stopped.")
 
 
 def finished_videos():
-    """MP4s with no raw file beside them, oldest first."""
+    """MP4s that are not being recorded or converted, oldest first."""
     videos = [
         path
         for path in OUTPUT.glob("*.mp4")
-        if not path.name.endswith("_flv.mp4")
+        if not path.name.endswith(("_flv.mp4", "_recording.mp4"))
         and not (OUTPUT / f"{path.stem}_flv.mp4").exists()
         and not (OUTPUT / f"{path.stem}_hls.ts").exists()
     ]
     return sorted(videos, key=lambda path: path.stat().st_mtime)
 
 
+def latest_recording():
+    """Every part of the newest recording: name.mp4, name_part2.mp4, ..."""
+    videos = finished_videos()
+    if not videos:
+        return []
+
+    def base(path):
+        return re.sub(r"_part\d+$", "", path.stem)
+
+    return [path for path in videos if base(path) == base(videos[-1])]
+
+
 def upload(name):
     if name:
-        path = Path(name) if Path(name).exists() else OUTPUT / name
+        videos = [Path(name) if Path(name).exists() else OUTPUT / name]
     else:
-        videos = finished_videos()
-        path = videos[-1] if videos else None
-    if path is None or not path.is_file():
+        videos = latest_recording()
+    if not videos or not videos[0].is_file():
         print("No finished video found.")
         return
     sys.path.insert(0, str(ROOT / "src"))
     from upload.telegram import Telegram
 
-    print(f"Uploading {path.name}")
-    Telegram().upload(str(path.resolve()))
+    for path in videos:
+        print(f"Uploading {path.name}")
+        Telegram().upload(str(path.resolve()))
 
 
 def main():

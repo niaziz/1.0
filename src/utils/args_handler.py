@@ -99,6 +99,17 @@ def parse_args():
     )
 
     parser.add_argument(
+        "-convert-after",
+        dest="convert_after",
+        action="store_true",
+        help=(
+            "Save the original stream and convert it to MP4 when the recording ends,\n"
+            "instead of recording straight to MP4. Joins reconnects into one video.\n"
+            "Always on with -bitrate."
+        ),
+    )
+
+    parser.add_argument(
         "-ffmpeg-path",
         dest="ffmpeg_path",
         help="Specify a custom path to the ffmpeg binary. [Default: 'ffmpeg']",

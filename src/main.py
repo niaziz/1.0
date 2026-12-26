@@ -32,6 +32,7 @@ def _build_config(args, mode, cookies, user=None):
         use_telegram=args.telegram,
         bitrate=args.bitrate,
         ffmpeg_path=args.ffmpeg_path,
+        convert_after=args.convert_after,
     )
 
 

@@ -9,6 +9,7 @@ from requests import HTTPError, RequestException
 from requests.exceptions import InvalidSchema, InvalidURL, MissingSchema
 
 from core.tiktok_api import TikTokAPI
+from utils.live_writer import RECORDING_SUFFIX, Mp4Recording, RawRecording
 from utils.logger_manager import logger
 from utils.recorder_config import RecorderConfig
 from utils.video_management import VideoManagement
@@ -101,6 +102,7 @@ class TikTokRecorder:
         self.output = config.output
         self.bitrate = config.bitrate
         self.ffmpeg_path = config.ffmpeg_path
+        self.convert_after = config.convert_after
         self.use_telegram = config.use_telegram
         self.telegram_notifier = None
         if config.telegram_bot_token and config.telegram_chat_id:
@@ -319,19 +321,23 @@ class TikTokRecorder:
                 proxy_hint(self._proxy, ex)
                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
 
-    def _build_output_path(self, name: str, protocol: str = "flv") -> str:
-        suffix = "_hls.ts" if protocol == "hls" else "_flv.mp4"
-        return str(Path(self.output or "") / f"{name}{suffix}")
+    def _open_recording(self, name: str, protocol: str):
+        base = str(Path(self.output or "") / name)
+        # Encoding to another bitrate can be slower than the live stream, so it
+        # has to wait until the end.
+        if self.convert_after or self.bitrate:
+            return RawRecording(base, protocol, self.bitrate, self.ffmpeg_path)
+        return Mp4Recording(base, protocol, self.ffmpeg_path)
 
     def _next_recording_name(self, user: str) -> str:
         """username_DD, then username_DD_1, username_DD_2 if already taken."""
         base = f"{user}_{time.strftime('%d')}"
         folder = Path(self.output or "")
         name, number = base, 0
-        # A name is taken by a finished MP4 or by an unconverted recording.
+        # A name is taken by a finished MP4 or by an unfinished recording.
         while any(
             (folder / f"{name}{end}").exists()
-            for end in (".mp4", "_flv.mp4", "_hls.ts")
+            for end in (".mp4", RECORDING_SUFFIX, "_flv.mp4", "_hls.ts")
         ):
             number += 1
             name = f"{base}_{number}"
@@ -372,12 +378,9 @@ class TikTokRecorder:
         min_stream_bytes = 4096
         self._create_output_dir()
         recording_name = self._next_recording_name(user)
-        output = None
 
         for index, live_url in enumerate(live_urls, start=1):
             protocol = "hls" if self.tiktok.is_hls_url(live_url) else "flv"
-            output = self._build_output_path(recording_name, protocol)
-            Path(output).unlink(missing_ok=True)
 
             if self.duration:
                 logger.info(
@@ -395,7 +398,8 @@ class TikTokRecorder:
             bytes_written = 0
 
             logger.info("[PRESS CTRL + C ONCE TO STOP]")
-            with open(output, "wb") as out_file:
+            recording = self._open_recording(recording_name, protocol)
+            try:
                 stop_recording = False
                 start_time = None
                 # How long the last connection lasted, when the server ended it.
@@ -455,6 +459,7 @@ class TikTokRecorder:
                             # -duration counts from the first connection,
                             # not from the last reconnect.
                             start_time = connected_at
+                        recording.start_connection()
                         stream = self._download_stream(live_url, protocol)
                         stream_ended = False
                         try:
@@ -463,8 +468,11 @@ class TikTokRecorder:
                                 buffer.extend(chunk)
                                 bytes_written += len(chunk)
                                 if len(buffer) >= buffer_size:
-                                    out_file.write(buffer)
+                                    # Emptied first: Ctrl+C during the write
+                                    # must not write the same data again.
+                                    data = bytes(buffer)
                                     buffer.clear()
+                                    recording.write(data)
 
                                 now = time.time()
                                 # Log FLV stalls that recover on their own: they show
@@ -546,14 +554,17 @@ class TikTokRecorder:
 
                     finally:
                         if buffer:
-                            out_file.write(buffer)
+                            data = bytes(buffer)
                             buffer.clear()
-                        out_file.flush()
+                            recording.write(data)
+            except BaseException:
+                recording.close()
+                raise
 
             if bytes_written >= min_stream_bytes or self._stop_event.is_set():
                 break
 
-            Path(output).unlink(missing_ok=True)
+            recording.discard()
             # Ctrl+C or -duration before 4 KB arrived: no video to keep, and
             # another URL would ignore the stop.
             if stop_recording:
@@ -569,16 +580,19 @@ class TikTokRecorder:
         else:
             raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
 
-        logger.info(f"Recording finished: {Path(output).resolve()}\n")
-        mp4_file = VideoManagement.convert_to_mp4(
-            output, self.bitrate, self.ffmpeg_path
-        )
+        videos, unconverted = recording.close()
+        saved = [Path(path).name for path in videos + unconverted]
+        if not saved:
+            logger.info("No video arrived. Nothing saved.")
+            return
+        logger.info(f"Recording finished: {', '.join(saved)}\n")
 
+        more = f" and {len(saved) - 1} more part(s)" if len(saved) > 1 else ""
         self._send_telegram_notification(
-            f"✅ @{user}'s LIVE ended. Recording saved: {Path(mp4_file or output).name}"
+            f"✅ @{user}'s LIVE ended. Recording saved: {saved[0]}{more}"
         )
 
-        if self.use_telegram and mp4_file:
+        if self.use_telegram and videos:
             # Imported here: telethon is only needed for -telegram (#502).
             # Without it, keep the MP4 and keep monitoring.
             try:
@@ -590,10 +604,11 @@ class TikTokRecorder:
                 )
                 return
 
-            try:
-                Telegram().upload(mp4_file)
-            except Exception as ex:  # e.g. telegram.json is not filled in
-                logger.error(f"Telegram upload failed, {mp4_file} is kept: {ex}")
+            for video in videos:
+                try:
+                    Telegram().upload(video)
+                except Exception as ex:  # e.g. telegram.json is not filled in
+                    logger.error(f"Telegram upload failed, {video} is kept: {ex}")
 
     def _send_telegram_notification(self, message: str) -> None:
         if self.telegram_notifier is None:

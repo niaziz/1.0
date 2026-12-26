@@ -121,9 +121,16 @@ uv run python src/main.py [options]
 | `-output <DIRECTORY>` | Directory where recordings will be saved. |
 | `-duration <SECONDS>` | Stop recording after this many seconds. |
 | `-proxy <URL>` | HTTP proxy to bypass regional restrictions. [Setup →](#proxy) |
-| `-bitrate <BITRATE>` | Output bitrate for post-processing (e.g. `1M`, `1000k`). |
+| `-bitrate <BITRATE>` | Output bitrate for post-processing (e.g. `1M`, `1000k`). Converts after the recording. |
+| `-convert-after` | Save the original stream and convert it when the recording ends, instead of recording straight to MP4. |
 | `-telegram` | Upload the recording to Telegram when done. Requires `telegram.json`. |
 | `-no-update-check` | Skip the automatic update check on startup. |
+
+Recordings are written straight to MP4, named `<user>_<day>_recording.mp4` until
+they are finished. If the connection drops or the stream changes its resolution, the
+recording continues in a new file: `<user>_<day>_part2.mp4`, and so on. The end of one
+part may repeat at the start of the next. With `-convert-after`, the parts are joined
+into one video instead, which takes extra time and disk space at the end.
 
 ### Remote LIVE Watcher
 
