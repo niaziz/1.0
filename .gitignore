@@ -140,3 +140,7 @@ dmypy.json
 
 .idea/
 .vscode/
+
+# GUI preferences (may hold a proxy password)
+gui_settings.json
+recordings/

@@ -20,6 +20,7 @@ The TikTok Live Recorder is a tool designed to easily capture and save live stre
 ## Table of Contents
 
 - [Installation](#installation)
+- [Window (GUI)](#window-gui)
 - [Usage](#command-line-usage)
 - [Proxy](#proxy)
 - [Guide](#guide)
@@ -102,6 +103,27 @@ sudo docker run \
 ```
 
 </details>
+
+## Window (GUI)
+
+```bash
+uv run python gui.py
+```
+
+- **Record**: enter one or more usernames or links and press Start. Each one gets
+  its own row with its status, and can be stopped on its own. Stopping converts
+  the video to MP4.
+- **Recordings**: play finished videos or upload them to Telegram.
+- **Settings**: folder, maximum length, proxy, TikTok login and Telegram.
+
+Preferences are kept in `gui_settings.json`. The logins go to `src/cookies.json`
+and `src/telegram.json`, which Git tracks: do not commit them once filled in.
+
+The first Telegram upload asks for your phone number, which needs a terminal: run
+`uv run python control.py` and type `upload` once. After that the window can upload.
+
+If tkinter is missing, install it (`sudo apt install python3-tk` on Debian/Ubuntu)
+or run `uv run --managed-python python gui.py`.
 
 ## Command-Line Usage
 

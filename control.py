@@ -80,14 +80,14 @@ def stop():
     print("Stopped.")
 
 
-def finished_videos():
+def finished_videos(folder=OUTPUT):
     """MP4s with no raw file beside them, oldest first."""
     videos = [
         path
-        for path in OUTPUT.glob("*.mp4")
+        for path in folder.glob("*.mp4")
         if not path.name.endswith("_flv.mp4")
-        and not (OUTPUT / f"{path.stem}_flv.mp4").exists()
-        and not (OUTPUT / f"{path.stem}_hls.ts").exists()
+        and not (folder / f"{path.stem}_flv.mp4").exists()
+        and not (folder / f"{path.stem}_hls.ts").exists()
     ]
     return sorted(videos, key=lambda path: path.stat().st_mtime)
 
