@@ -65,14 +65,14 @@ const clock = (seconds) => {
 const when = (time) =>
   new Date(time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
-// Each creator keeps one hue. Steps of the golden angle keep neighbours apart.
+// Each creator keeps one hue, never a red one. Golden steps keep neighbours apart.
 const hues = JSON.parse(localStorage.getItem("hues") || "{}");
 function hue(name) {
   if (!(name in hues)) {
     hues[name] = Object.keys(hues).length;
     localStorage.setItem("hues", JSON.stringify(hues));
   }
-  return (200 + hues[name] * 137.5) % 360;
+  return 60 + ((140 + hues[name] * 167) % 270);
 }
 function tint(element, name) {
   element.style.setProperty("--hue", hue(name));
@@ -108,11 +108,48 @@ function expectedTime({ start, end }) {
   return `${day}, ${clockTime(start)} to ${clockTime(end)}`;
 }
 const expectedText = (one) => (one.late ? `Usually live by now (${clockTime(one.start)} to ${clockTime(one.end)}), but not today` : `${one.words[0].toUpperCase()}${one.words.slice(1)} ${expectedTime(one)}`);
-function expectedRow({ name, avatar, expected }) {
-  const record = expected.of >= 3 ? `Right ${expected.right} of the last ${expected.of} times` : "";
-  return make("li", {}, face(name, avatar),
-    make("div", {}, make("a", { href: `#${name}`, textContent: name }), make("p", { textContent: expectedText(expected) })),
-    make("p", { className: "record", textContent: record }));
+
+// The timetable is a line for each creator, from 8 hours ago to 10 hours ahead.
+const HOUR = 3600;
+const isLive = ({ job }) => job?.active && KINDS[job.status] === "live";
+function drawTimetable() {
+  const rows = last.creators
+    .filter((one) => isLive(one) || one.expected || one.recent.length)
+    .sort((a, b) => isLive(b) - isLive(a) || (a.expected?.start ?? Infinity) - (b.expected?.start ?? Infinity));
+  $("#timetable").hidden = !rows.length || Boolean(page());
+  // In steps of 5 minutes, so that the lines are not redrawn at every refresh.
+  const now = Math.floor(last.now / 300) * 300;
+  const from = now - 8 * HOUR;
+  const at = (time) => Math.min(Math.max((time - from) / (18 * HOUR), 0), 1) * 100;
+  const first = new Date(from * 1000);
+  first.setHours(first.getHours() + 1, 0, 0, 0);
+  const marks = [];
+  for (let time = first / 1000; time < from + 18 * HOUR; time += HOUR) {
+    const hour = new Date(time * 1000).getHours();
+    if (hour % 3 === 0) marks.push([at(time), `${hour}:00`]);
+  }
+  draw("#hour-marks", marks, ([left, text]) => Object.assign(make("span", { textContent: text }), { style: `left: ${left}%` }));
+  const live = rows.filter(isLive).length;
+  const coming = rows.find((one) => one.expected && !one.expected.late && !isLive(one));
+  $("#next").textContent = [
+    live ? `${live} live now.` : "",
+    coming ? `Next is probably ${coming.name}, ${expectedTime(coming.expected)}.` : "",
+  ].filter(Boolean).join(" ");
+  const items = rows.map((one) => ({ name: one.name, live: isLive(one), recent: one.recent, expected: one.expected, now, shown: at(now) }));
+  draw("#lines", items, (item) => timetableRow(item, at));
+}
+function timetableRow({ name, live, recent, expected, now, shown }, at) {
+  const record = expected?.of >= 3 ? `. Right ${expected.right} of the last ${expected.of} times` : "";
+  const text = live ? "Live now" : expected ? `${expectedText(expected)}${record}` : `Was live until ${clockTime(recent.at(-1)[1])}`;
+  const track = make("div", { className: "track", ariaHidden: "true" });
+  const bar = (kind, start, end) => track.append(Object.assign(make("i", { className: kind }), { style: `left: ${at(start)}%; width: ${at(end) - at(start)}%` }));
+  recent.forEach(([start, end], index) => bar("was", start, live && index === recent.length - 1 ? now : end));
+  if (expected && !live) bar("expected", expected.start, expected.end);
+  track.append(Object.assign(make("b", {}), { style: `left: ${shown}%` }));
+  if (live) track.append(Object.assign(make("em", {}), { style: `left: ${shown}%` }));
+  return tint(make("li", {},
+    make("div", {}, make("a", { href: `#${name}`, textContent: name }), make("p", { textContent: text })),
+    track), name);
 }
 
 function creatorCard(creator) {
@@ -124,9 +161,8 @@ function creatorCard(creator) {
   const offline = creator.expected && status === "Waiting for live" ? expectedText(creator.expected) : job?.detail;
   const detail = (status === "Off" ? kept : offline) || "";
   const card = make("article", { className: `job ${KINDS[status] || "busy"}` },
-    face(name, creator.avatar),
+    screen(face(name, creator.avatar), [status, ...extra].join(", ")),
     make("h3", { title: name }, make("a", { href: `#${name}`, textContent: name })),
-    make("p", { className: "status", textContent: [status, ...extra].join(", ") }),
     make("p", { className: "detail", textContent: detail, title: detail }));
   const buttons = make("div", { className: "buttons" });
   if (creator.live) buttons.append(watchButton(name));
@@ -139,15 +175,19 @@ function creatorCard(creator) {
     title: creator.on ? "Turn off" : "Turn on",
     onclick: () => change(name, { on: !creator.on }),
   }));
-  card.append(make("div", { className: "bottom" }, make("time", { textContent: "" }), buttons));
+  card.append(make("div", { className: "bottom" }, buttons));
   return tint(card, name);
 }
+
+// Shaped like the phone screen that a live is shown on.
+const screen = (picture, status) =>
+  make("div", { className: "screen" }, picture, make("time", {}), make("p", { className: "status", textContent: status }));
 
 // Everything else that runs: room links, all I follow, uploads, clips, repairs.
 function jobCard(job) {
   const card = make("article", { className: `job ${KINDS[job.status] || "busy"}` },
+    screen(make("span", { className: "face", ariaHidden: "true", textContent: job.name.replace("@", "")[0].toUpperCase() }), job.status + (job.telegram && job.active ? ", then Telegram" : "")),
     make("h3", { textContent: job.name, title: job.name }),
-    make("p", { className: "status", textContent: job.status + (job.telegram && job.active ? ", then Telegram" : "") }),
     make("p", { className: "detail", textContent: job.detail, title: job.detail }));
   const buttons = make("div", { className: "buttons" });
   for (const name of job.watch) {
@@ -162,7 +202,7 @@ function jobCard(job) {
       onclick: () => act("/api/stop", { id: job.id }),
     }));
   }
-  card.append(make("div", { className: "bottom" }, make("time", { textContent: "" }), buttons));
+  card.append(make("div", { className: "bottom" }, buttons));
   return tint(card, job.owner || job.name);
 }
 
@@ -279,9 +319,7 @@ function shownVideos() {
     .map((video) => ({ ...video, uploading: uploading[video.name] }));
 }
 function drawLists() {
-  const expected = last.creators.filter((creator) => creator.expected).sort((a, b) => a.expected.start - b.expected.start);
-  draw("#expected-list", expected.map(({ name, avatar, expected }) => ({ name, avatar, expected })), expectedRow);
-  $("#expected").hidden = !expected.length || Boolean(page());
+  drawTimetable();
   draw("#jobs", all(), (item) => ("job" in item ? creatorCard(item) : jobCard(item)));
   const videos = shownVideos();
   draw("#videos", videos, videoCard);
@@ -419,7 +457,7 @@ async function refresh() {
   const statuses = [...state.creators.map(({ job }) => job), ...state.jobs].filter((job) => job?.active);
   const amount = (kind) => statuses.filter((job) => KINDS[job.status] === kind).length;
   $("#summary").textContent = `${amount("live")} live, ${amount("waiting")} waiting`;
-  document.title = `${amount("live") ? "● " : ""}tiktokinberlin`;
+  document.title = `${amount("live") ? "● " : ""}Berlin`;
   $("#free").textContent = state.free === null ? "" : `${size(state.free)} free`;
   $("#low").hidden = !state.low;
   $("#low").textContent = state.low ? `Only ${size(state.free)} left for recordings. Delete videos, or let Settings do it.` : "";
@@ -647,7 +685,7 @@ async function subscribe(quiet) {
 }
 $("#notify").onclick = async () => {
   if (!worker) {
-    say("Browsers allow notifications only on http://tiktokinberlin.localhost or over HTTPS.");
+    say("Browsers allow notifications only on http://berlin.localhost or over HTTPS.");
     return;
   }
   if (wanted()) {

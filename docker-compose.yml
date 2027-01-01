@@ -1,4 +1,4 @@
-# docker compose up -d --build, then open http://tiktokinberlin.localhost:8080
+# docker compose up -d --build, then open http://berlin.localhost:8080
 name: tiktokinberlin
 
 services:

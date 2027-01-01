@@ -39,7 +39,7 @@ WATCHING = ROOT / "webui_watching.json"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
 # Browsers send every name ending in .localhost to this computer.
-ADDRESS = "tiktokinberlin.localhost"
+ADDRESS = "berlin.localhost"
 SECRETS = ("sessionid_ss", "api_hash")
 EDITABLE = ("interval", "max_minutes", "proxy", "bitrate", "quality")
 RETRY_MINUTES = (1, 5, 15, 60)
@@ -677,6 +677,10 @@ class Manager:
             "job": job,
             "avatar": avatars.version(name),
             "last": lives[-1] if lives else None,
+            # For the timetable.
+            "recent": [
+                live[:2] for live in lives or [] if live[1] > time.time() - 8 * 3600
+            ],
             "expected": self.forecast.expected(name, time.time())
             if name in self._waiting()
             else None,

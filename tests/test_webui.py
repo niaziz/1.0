@@ -204,7 +204,7 @@ def test_going_live_alerts_once_per_live(server):
 
 
 def test_own_address_works_without_a_password(server):
-    assert server("/api/state", Host="tiktokinberlin.localhost:8080")[0] == 200
+    assert server("/api/state", Host="berlin.localhost:8080")[0] == 200
     assert server("/api/state", Host="localhost.evil.example")[0] == 403
 
 

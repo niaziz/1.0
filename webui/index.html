@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tiktokinberlin</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232f5f5a'/%3E%3C/svg%3E">
+<title>Berlin</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11.5 1h1v5h-1zM12 5.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM10.9 13h2.200l1.200 10h-4.600z' fill='%232f5f5a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>tiktokinberlin</h1>
+  <h1><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 1h1v5h-1zM12 5.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM10.9 13h2.200l1.200 10h-4.600z"/></svg>Berlin</h1>
   <p id="summary" role="status"></p>
   <button id="notify">Notify me</button>
   <button id="open-settings">Settings</button>
@@ -46,9 +46,12 @@
     <p id="hours-axis" aria-hidden="true"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></p>
   </section>
 
-  <section id="expected" aria-labelledby="expected-title" hidden>
-    <h2 id="expected-title">Expected</h2>
-    <ul id="expected-list"></ul>
+  <section id="timetable" aria-labelledby="timetable-title" hidden>
+    <h2 id="timetable-title">Timetable</h2>
+    <p id="next"></p>
+    <div id="hour-marks" aria-hidden="true"></div>
+    <ul id="lines"></ul>
+    <p class="note">A solid line was live, a dashed box is expected, and the upright line is now.</p>
   </section>
 
   <section id="watching">

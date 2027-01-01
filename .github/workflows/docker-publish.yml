@@ -77,7 +77,7 @@ jobs:
 
       - name: Test the web page
         run: |
-          curl -fsS http://localhost:8080/ | grep -q tiktokinberlin
+          curl -fsS http://localhost:8080/ | grep -q Berlin
           curl -fsS http://localhost:8080/api/state
           curl -fsS http://localhost:8080/api/push | grep -q '"key": "B'
 

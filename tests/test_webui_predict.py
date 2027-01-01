@@ -309,3 +309,12 @@ def test_helper_installs_and_leaves_nothing(mac):
     assert mac("install").returncode == 0  # again, as an update
     mac("uninstall")
     assert not agent.exists() and not script.parent.exists()
+
+
+def test_timetable_gets_the_recent_lives(server):  # noqa: F811
+    now = time.time()
+    server("/api/start", {"targets": "a", "mode": "automatic"})
+    old, new = [now - 99999, now - 99000], [now - 900, now - 60]
+    server.manager.library.lives["@a"] = [old, [*new, True]]
+    [creator] = json.loads(server("/api/state")[1])["creators"]
+    assert creator["recent"] == [new]

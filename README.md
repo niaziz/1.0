@@ -134,7 +134,7 @@ With [Docker](https://docs.docker.com/get-docker/) installed, run in the repo fo
 docker compose up -d --build
 ```
 
-Then open <http://tiktokinberlin.localhost:8080>. (Chrome, Edge and Firefox
+Then open <http://berlin.localhost:8080>. (Chrome, Edge and Firefox
 know this address; elsewhere use <http://localhost:8080>.) Videos are saved in the `recordings` folder.
 Logins and settings stay in a Docker volume, and whoever was being watched is
 watched again after a restart. `docker compose stop` converts running recordings
@@ -162,6 +162,10 @@ over HTTPS.
 **Creators:** everyone you add stays in the list, with a switch to turn them on and
 off. Click a name for their videos, usual hours and settings. **Alert only** tells
 you about a live without recording it.
+
+**Timetable:** one line for each creator shows when they were live today and when
+they will probably be live next. Below it, each creator has a phone-shaped card that
+grows while they are live.
 
 **Expected lives:** after 5 to 10 lives, the recorder knows a creator's habits and
 shows when the next live will probably start, and how often it was right. Around that
