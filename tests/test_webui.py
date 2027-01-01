@@ -1,0 +1,123 @@
+import http.client
+import json
+import sys
+from base64 import b64encode
+from pathlib import Path
+from threading import Thread
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import gui_backend as backend  # noqa: E402
+import webui  # noqa: E402
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    """A running server. Calling the fixture sends it a request."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text(
+        "print('[*] 2026-01-01 10:00:00 - Waiting 1 minutes', flush=True)\n"
+        "import time; time.sleep(60)"
+    )
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "videos"))
+    monkeypatch.setattr(backend, "ROOT", tmp_path)
+    for name in ("SETTINGS", "COOKIES", "TELEGRAM"):
+        monkeypatch.setattr(backend, name, tmp_path / f"{name}.json")
+    monkeypatch.setattr(webui, "WATCHING", tmp_path / "watching.json")
+    (tmp_path / "videos").mkdir()
+    (tmp_path / "videos" / "a_01.mp4").write_bytes(b"0123456789")
+    (tmp_path / "secret.mp4").write_bytes(b"secret")
+
+    manager = webui.Manager()
+    handler = type("Handler", (webui.Handler,), {"manager": manager})
+    http_server = webui.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    Thread(target=http_server.serve_forever, daemon=True).start()
+
+    def request(path, data=None, **headers):
+        headers = {key.replace("_", "-"): value for key, value in headers.items()}
+        connection = http.client.HTTPConnection(*http_server.server_address, timeout=5)
+        if data is None:
+            connection.request("GET", path, headers=headers)
+        else:
+            headers = {"Content-Type": "application/json", **headers}
+            connection.request("POST", path, json.dumps(data), headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+
+    request.manager, request.handler = manager, handler
+    yield request
+    manager.shut_down()
+    http_server.shutdown()
+    http_server.server_close()
+
+
+def test_other_host_names_need_a_password(server):
+    assert server("/api/state")[0] == 200
+    assert server("/api/state", Host="evil.example")[0] == 403
+    server.handler.password = "päss"
+    good = "Basic " + b64encode("me:päss".encode()).decode()
+    bad = "Basic " + b64encode(b"me:nope").decode()
+    assert server("/api/state")[0] == 401
+    assert server("/api/state", Authorization=bad)[0] == 401
+    assert server("/api/state", Authorization="Basic é".encode())[0] == 401
+    assert server("/api/state", Authorization=good, Host="nas.local")[0] == 200
+
+
+def test_posts_from_other_websites_are_refused(server):
+    assert server("/api/stop-all", {}, Content_Type="text/plain")[0] == 415
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/video/../secret.mp4", "/video/%2e%2e%2fsecret.mp4", "/../webui.py", "/%2e%2e/"],
+)
+def test_only_finished_videos_and_pages_are_served(server, path):
+    assert server(path)[0] == 404
+
+
+def test_video_ranges(server):
+    assert server("/video/a_01.mp4") == (200, b"0123456789")
+    assert server("/video/a_01.mp4", Range="bytes=2-4") == (206, b"234")
+    assert server("/video/a_01.mp4", Range="bytes=-3") == (206, b"789")
+    assert server("/video/a_01.mp4", Range="bytes=50-")[0] == 416
+
+
+def test_delete(server):
+    assert server("/api/delete", {"name": "../secret.mp4"})[0] == 404
+    assert server("/api/delete", {"name": "a_01.mp4"})[0] == 200
+    assert json.loads(server("/api/state")[1])["videos"] == []
+
+
+def test_settings_never_show_the_logins(server):
+    data = {"interval": "3", "api_id": "1", "api_hash": "h4sh", "sessionid_ss": "c00"}
+    assert server("/api/settings", data)[0] == 200
+    body = server("/api/settings")[1]
+    assert b"h4sh" not in body and b"c00" not in body
+    shown = json.loads(body)
+    assert shown["interval"] == "3"
+    assert shown["saved"] == {"sessionid_ss": True, "api_hash": True}
+    # A secret that is left out stays.
+    assert server("/api/settings", {"interval": "4"})[0] == 200
+    assert backend.read_json(backend.TELEGRAM)["api_hash"] == "h4sh"
+    assert server("/api/settings", {"interval": "0"})[0] == 400
+
+
+def test_watching_survives_a_restart_but_not_a_stop(server):
+    assert server("/api/start", {"targets": "a b", "mode": "automatic"})[0] == 200
+    server("/api/start", {"targets": "c", "mode": "manual"})
+    jobs = json.loads(server("/api/state")[1])["jobs"]
+    assert server("/api/stop", {"id": jobs[0]["id"]})[0] == 200
+    server.manager.shut_down()
+
+    again = webui.Manager()
+    again.resume()
+    assert [job.label for job in again.jobs.values()] == ["@b"]
+    again.shut_down()
+
+
+def test_bad_target_starts_nothing(server):
+    status, body = server("/api/start", {"targets": "ok a/b", "mode": "manual"})
+    assert status == 400 and "not a TikTok username" in json.loads(body)["error"]
+    assert not server.manager.jobs

@@ -9,7 +9,13 @@ on:
       - '**'
     paths:
       - 'src/**'
-      - 'Dockerfile'
+      - 'Dockerfile*'
+      - 'docker/**'
+      - 'docker-compose.yml'
+      - 'webui/**'
+      - 'webui.py'
+      - 'gui_backend.py'
+      - 'control.py'
       - '.github/workflows/docker-publish.yml'
   release:
     types: [published]
@@ -54,3 +60,33 @@ jobs:
           tags: |
             ${{ vars.DOCKERHUB_REPOSITORY }}:latest
             ${{ vars.DOCKERHUB_REPOSITORY }}:${{ github.event.release.tag_name }}
+
+  webui:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and start the web page
+        run: docker compose up -d --build --wait --wait-timeout 90
+
+      - name: Test the web page
+        run: |
+          curl -fsS http://localhost:8080/ | grep -q "Live Recorder"
+          curl -fsS http://localhost:8080/api/state
+
+      - name: Test the browser the recorder falls back to
+        run: |
+          docker compose exec -T -u 1000 recorder python -c "
+          import sys; sys.path.insert(0, 'src')
+          from utils.browser import load_page
+          page = load_page('data:text/html,<script>document.write(6*7)</script>')
+          assert '42' in page, page"
+
+      - name: Show the log
+        if: failure()
+        run: docker compose logs

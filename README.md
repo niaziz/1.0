@@ -21,6 +21,7 @@ The TikTok Live Recorder is a tool designed to easily capture and save live stre
 
 - [Installation](#installation)
 - [Window (GUI)](#window-gui)
+- [Web page (Docker)](#web-page-docker)
 - [Usage](#command-line-usage)
 - [Proxy](#proxy)
 - [Guide](#guide)
@@ -124,6 +125,41 @@ The first Telegram upload asks for your phone number, which needs a terminal: ru
 
 If tkinter is missing, install it (`sudo apt install python3-tk` on Debian/Ubuntu)
 or run `uv run --managed-python python gui.py`.
+
+## Web page (Docker)
+
+With [Docker](https://docs.docker.com/get-docker/) installed, run in the repo folder:
+
+```bash
+docker compose up -d --build
+```
+
+Then open <http://localhost:8080>. Videos are saved in the `recordings` folder.
+Logins and settings stay in a Docker volume, and whoever was being watched is
+watched again after a restart. `docker compose stop` converts running recordings
+to MP4 first.
+
+Only the computer it runs on can open the page. To use it from your phone or
+another computer, put this in a file named `.env` beside `docker-compose.yml` and
+run the command again. Any user name works with the password.
+
+```
+WEBUI_PASSWORD=choose-a-long-password
+WEBUI_BIND=0.0.0.0
+```
+
+The connection is not encrypted, so keep it to your home network or a VPN. Set
+`TZ` (e.g. `Europe/Paris`) there too for local times in the log, and `PUID`/`PGID`
+if your Linux user is not 1000.
+
+The first Telegram upload needs a login: with one video recorded, run this and
+type `upload`.
+
+```bash
+docker compose exec -it -u 1000 recorder python control.py
+```
+
+Without Docker, `uv run python webui.py` starts the same page.
 
 ## Command-Line Usage
 

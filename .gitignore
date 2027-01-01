@@ -143,4 +143,5 @@ dmypy.json
 
 # GUI preferences (may hold a proxy password)
 gui_settings.json
+webui_watching.json
 recordings/

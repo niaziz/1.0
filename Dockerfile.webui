@@ -1,0 +1,42 @@
+# The recorder with its web page. Start it with: docker compose up -d --build
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    HOME=/data/home \
+    WEBUI_HOST=0.0.0.0 \
+    OUTPUT_DIR=/recordings
+
+# Chromium opens the live page when TikTok refuses the recorder's own request.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg chromium && \
+    rm -rf /var/lib/apt/lists/*
+# Its sandbox needs kernel rights that containers don't get. The container itself
+# and an ordinary user (see the entrypoint) keep it apart instead.
+RUN mkdir -p /etc/chromium.d && \
+    echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage"' \
+    > /etc/chromium.d/container
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv && \
+    uv sync --frozen --no-dev --no-install-project --no-cache
+
+COPY src/ src/
+COPY webui/ webui/
+COPY control.py gui_backend.py webui.py docker/webui-entrypoint.sh ./
+
+# Logins and settings live in the /data volume, so a new image keeps them.
+RUN mkdir defaults && mv src/cookies.json src/telegram.json defaults/ && \
+    ln -s /data/cookies.json /data/telegram.json src/ && \
+    ln -s /recordings recordings && \
+    ln -s /data/gui_settings.json /data/webui_watching.json \
+    /data/tiktok_live_recorder_session.session ./ && \
+    chmod +x webui-entrypoint.sh
+
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s CMD \
+    python -c "import socket; socket.create_connection(('127.0.0.1', 8080), 3)"
+ENTRYPOINT ["/app/webui-entrypoint.sh"]

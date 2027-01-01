@@ -1,0 +1,53 @@
+/* Shared by every design: structure and behaviour, no looks. */
+* { box-sizing: border-box; min-width: 0; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; overflow-x: clip; }
+h1 { font-size: 20px; line-height: 1.1; }
+h2 { font-size: 18px; }
+h3 { font-size: 16px; }
+button, input { font: inherit; color: inherit; }
+button, .actions a { min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--round); background: var(--button); color: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+button:hover, .actions a:hover { filter: brightness(var(--hover, 1.15)); }
+button:disabled { opacity: .45; cursor: default; filter: none; }
+.primary { background: var(--accent); color: var(--on-accent); font-weight: 650; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+input:not([type=radio], [type=checkbox]) { width: 100%; min-height: 46px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--round); background: var(--field); }
+input::placeholder { color: var(--soft); opacity: 1; }
+input:disabled { opacity: .5; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[hidden] { display: none !important; }
+
+fieldset { border: 0; padding: 0; display: flex; }
+fieldset label { flex: 1; position: relative; cursor: pointer; }
+fieldset input { position: absolute; opacity: 0; inset: 0; }
+fieldset span { display: grid; place-items: center; min-height: 44px; padding: 0 12px; white-space: nowrap; }
+fieldset input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.title { display: flex; align-items: center; gap: 8px; }
+.title h2 { margin-right: auto; }
+.empty { display: none; color: var(--soft); }
+#jobs:empty + .empty, #videos:empty + .empty { display: block; }
+#hint, .detail, .video p, #free { color: var(--soft); font-size: 14px; }
+h3, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+time { font-variant-numeric: tabular-nums; }
+.job i { font-style: normal; text-transform: uppercase; }
+.thumb { padding: 0; overflow: hidden; position: relative; aspect-ratio: var(--shape, 16/9); min-height: 0; background: #2c2c30; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb::after { content: ""; position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; border-radius: 50%; background: #000a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cpath d='M17 13l15 9-15 9z' fill='%23fff'/%3E%3C/svg%3E"); }
+#log { overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
+#log time { color: var(--soft); margin-right: 8px; }
+
+dialog { margin: auto; border: 0; border-radius: calc(var(--round) * 1.5); background: var(--panel); color: var(--ink); max-height: calc(100dvh - 32px); max-width: calc(100vw - 32px); }
+dialog::backdrop { background: #000a; }
+#settings { width: 520px; padding: 24px; }
+#settings h3 { margin: 22px 0 8px; }
+#settings label { display: grid; grid-template-columns: 2fr 3fr; align-items: center; gap: 12px; margin-bottom: 8px; }
+#settings .check { display: flex; min-height: 44px; }
+#settings input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+#settings-error { color: var(--problem); }
+menu { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 0; margin-top: 16px; }
+#player { padding: 12px; }
+#player video { display: block; max-width: 100%; max-height: 75dvh; margin: auto; background: #000; }
+#player p { margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 480px) { #settings label:not(.check) { grid-template-columns: 1fr; gap: 4px; } }
+@media (max-width: 480px) { header { flex-wrap: wrap; row-gap: 2px; } h1 { flex: 1; } #summary { order: 1; width: 100%; margin: 0; } }

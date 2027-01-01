@@ -1,0 +1,38 @@
+/* A: Control desk. Dark, everything on one screen. */
+:root { color-scheme: dark; --bg: #121214; --panel: #1c1c20; --ink: #f2f1ee; --soft: #a3a2a0; --line: #38383e; --field: #121214; --button: #2c2c32; --accent: #e5243b; --on-accent: #fff; --focus: #fff; --problem: #ffb454; --round: 6px; }
+body { display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+#summary { margin-right: auto; color: var(--soft); }
+main { flex: 1; min-height: 0; display: grid; grid-template: auto auto 1fr / 340px 1fr; grid-template-areas: "form watch" "msg watch" "log vids"; }
+#start { grid-area: form; padding: 20px; display: grid; gap: 10px; align-content: start; }
+fieldset { background: var(--panel); border-radius: var(--round); }
+fieldset input:checked + span { background: #45454e; border-radius: var(--round); }
+fieldset span { color: var(--ink); font-size: 15px; padding: 0 6px; }
+#message { grid-area: msg; margin: 0 20px 16px; padding: 10px 14px; background: #3a2b14; color: #ffd9a3; border-radius: var(--round); }
+#activity { grid-area: log; border-top: 1px solid var(--line); padding: 16px 20px; display: flex; flex-direction: column; min-height: 0; }
+#activity .title { min-height: 32px; }
+#log { flex: 1; color: #c9c8c4; }
+#log p { padding: 3px 0; }
+#log b { color: var(--ink); font-weight: 600; }
+#watching { grid-area: watch; border-left: 1px solid var(--line); padding: 16px 20px; max-height: 46vh; overflow: auto; }
+#jobs { margin-top: 8px; }
+.job { display: grid; grid-template-columns: 14px minmax(120px, 1.1fr) 150px 80px 2fr 70px; align-items: center; gap: 12px; min-height: 54px; border-top: 1px solid var(--line); }
+.job i { width: 10px; height: 10px; border-radius: 50%; background: var(--tone); font-size: 0; }
+.job .status, .job > time { color: var(--tone); }
+.job button { grid-column: 6; }
+.live { --tone: #ff5468; } .waiting { --tone: #8fb8ff; } .problem { --tone: #ffb454; } .busy { --tone: #ead46c; } .done { --tone: #78d69a; } .off { --tone: #a3a2a0; }
+#recordings { grid-area: vids; border-left: 1px solid var(--line); border-top: 1px solid var(--line); padding: 16px 20px; overflow: auto; }
+#recordings .title { min-height: 32px; }
+#videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 20px 16px; margin-top: 10px; }
+.thumb { width: 100%; }
+.video h3 { margin-top: 8px; }
+.actions { display: flex; gap: 6px; margin-top: 8px; }
+.actions > * { flex: auto; padding: 0 8px; font-size: 14px; min-height: 36px; }
+@media (max-width: 900px) {
+  main { display: block; } #watching, #recordings { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
+  #log { height: 260px; flex: none; }
+  .job { grid-template-columns: 14px 1fr auto auto; padding: 8px 0; row-gap: 2px; }
+  .job .detail { grid-column: 2 / 4; grid-row: 2; } .job .detail:empty { display: none; }
+  .job button { grid-column: 4; grid-row: 1 / span 2; }
+  .job > time { grid-column: 2; grid-row: 2; } .job > time:empty { display: none; } .job .status { grid-column: 3; }
+}

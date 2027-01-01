@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TikTok Live Recorder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23e5243b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="a.css" id="design">
+<script>
+  // While choosing a design: ?design=a, b or c.
+  const picked = new URLSearchParams(location.search).get("design");
+  if (/^[abc]$/.test(picked)) document.getElementById("design").href = `${picked}.css`;
+</script>
+</head>
+<body>
+<header>
+  <h1>Live Recorder</h1>
+  <p id="summary" role="status"></p>
+  <button id="open-settings">Settings</button>
+</header>
+
+<main>
+  <form id="start">
+    <label for="targets">TikTok username or link</label>
+    <input id="targets" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username">
+    <fieldset>
+      <legend class="hidden">When to record</legend>
+      <label><input type="radio" name="mode" value="automatic" checked><span>When live</span></label>
+      <label><input type="radio" name="mode" value="manual"><span>Right now</span></label>
+      <label><input type="radio" name="mode" value="followers"><span>All I follow</span></label>
+    </fieldset>
+    <button class="primary">Start</button>
+    <p id="hint"></p>
+  </form>
+  <p id="message" role="alert" hidden></p>
+
+  <section id="watching">
+    <div class="title">
+      <h2>Watching</h2>
+      <button id="clear">Clear finished</button>
+      <button id="stop-all">Stop all</button>
+    </div>
+    <div id="jobs"></div>
+    <p class="empty">Nobody yet. Add a username to start.</p>
+  </section>
+
+  <section id="recordings">
+    <div class="title"><h2>Recordings</h2><p id="free"></p></div>
+    <div id="videos"></div>
+    <p class="empty">Finished videos appear here.</p>
+  </section>
+
+  <section id="activity">
+    <div class="title"><h2>Activity</h2></div>
+    <div id="log" tabindex="0" aria-label="Activity log"></div>
+  </section>
+</main>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <h3>Recording</h3>
+    <label>Check every (minutes)<input name="interval" inputmode="numeric"></label>
+    <label>Maximum length (minutes)<input name="max_minutes" inputmode="numeric" placeholder="Whole live"></label>
+    <label>Bitrate<input name="bitrate" placeholder="Original, or e.g. 2M"></label>
+    <label>Proxy<input name="proxy" placeholder="http://user:pass@host:port"></label>
+    <h3>TikTok login</h3>
+    <label>sessionid_ss cookie<input name="sessionid_ss" type="password" autocomplete="off"></label>
+    <h3>Telegram</h3>
+    <label>API ID<input name="api_id" inputmode="numeric" placeholder="From my.telegram.org"></label>
+    <label>API hash<input name="api_hash" type="password" autocomplete="off"></label>
+    <label>Send to<input name="chat_id" placeholder="me"></label>
+    <label class="check"><input name="telegram" type="checkbox">Upload each new recording</label>
+    <p id="settings-error" role="alert" hidden></p>
+    <menu>
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary" value="save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="player">
+  <video controls playsinline></video>
+  <menu><p></p><button type="button">Close</button></menu>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

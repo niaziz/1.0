@@ -1,0 +1,25 @@
+# docker compose up -d --build, then open http://localhost:8080
+services:
+  recorder:
+    build:
+      context: .
+      dockerfile: Dockerfile.webui
+    init: true
+    restart: unless-stopped
+    # Time to convert the running recordings to MP4 before Docker ends them.
+    stop_grace_period: 10m
+    ports:
+      # Only this computer can open it. For other devices, set WEBUI_PASSWORD
+      # in a file named .env and WEBUI_BIND=0.0.0.0 beside it.
+      - "${WEBUI_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080"
+    environment:
+      WEBUI_PASSWORD: ${WEBUI_PASSWORD:-}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./recordings:/recordings
+      - recorder-data:/data
+
+volumes:
+  recorder-data:

@@ -140,6 +140,22 @@ def load_settings():
     }
 
 
+def save_logins(logins):
+    """Stores sessionid_ss, api_id, api_hash and chat_id, or those given."""
+    logins = {key: value.strip() for key, value in logins.items()}
+    if logins.get("api_id") and not logins["api_id"].isdecimal():
+        raise ValueError("The Telegram API ID is a number.")
+    for path, keys in (
+        (COOKIES, ("sessionid_ss",)),
+        (TELEGRAM, ("api_id", "api_hash", "chat_id")),
+    ):
+        old = read_json(path)
+        new = {key: logins[key] for key in keys if key in logins}
+        # Keep the files, and what else they hold, untouched when possible.
+        if any(str(old.get(key, "")) != value for key, value in new.items()):
+            write_private_json(path, {**old, **new})
+
+
 def telegram_ready():
     config = read_json(TELEGRAM)
     return bool(config.get("api_id") and config.get("api_hash"))

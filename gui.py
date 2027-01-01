@@ -530,15 +530,7 @@ class App(tk.Tk):
 
     def _save(self, settings):
         backend.write_private_json(backend.SETTINGS, settings)
-        logins = {key: value.get().strip() for key, value in self.logins.items()}
-        cookies = {"sessionid_ss": logins.pop("sessionid_ss")}
-        if logins["api_id"] and not logins["api_id"].isdecimal():
-            raise ValueError("The Telegram API ID is a number.")
-        for path, new in ((backend.COOKIES, cookies), (backend.TELEGRAM, logins)):
-            old = backend.read_json(path)
-            # Keep the files, and what else they hold, untouched when possible.
-            if any(str(old.get(key, "")) != value for key, value in new.items()):
-                backend.write_private_json(path, {**old, **new})
+        backend.save_logins({key: value.get() for key, value in self.logins.items()})
 
     def save(self):
         settings = {key: value.get() for key, value in self.values.items()}

@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+__pycache__
+*.pyc
+*.log
+*.session
+*.part
+*.mp4
+recordings
+tests
+docs
+gui_settings.json
+webui_watching.json
