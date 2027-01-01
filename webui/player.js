@@ -10,9 +10,6 @@
     forward: "M20 5v5h-5M19.5 10a8 8 0 1 0 .5 4M12 8v4l3 2",
     mute: "M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12",
     muted: "M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6",
-    "zoom-in": "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20M8 10.5h5M10.5 8v5",
-    "zoom-out": "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L20 20M8 10.5h5",
-    "zoom-area": "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z",
     rotate: "M20 5v5h-5M19.5 10A8 8 0 1 0 20 14",
     photo: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7",
     pip: "M3 5h18v14H3zM12 12h6v4h-6z",
@@ -355,9 +352,6 @@
     video.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale}) translate(${width / 2}px, ${height / 2}px) rotate(${view.turn}deg) translate(-50%, -50%)`;
     const zoomed = view.scale > 1.001;
     stage.classList.toggle("zoomed", zoomed);
-    get("zoom-level").textContent = `${Math.round(view.scale * 100)}%`;
-    get("zoom-out").disabled = get("zoom-level").disabled = !zoomed;
-    get("zoom-in").disabled = view.scale >= MOST;
     // The small map shows which part of the picture one sees.
     const box = picture();
     get("map").hidden = !zoomed || !box.width;
@@ -389,7 +383,6 @@
   }
   function pick(on) {
     picking = on;
-    get("zoom-area").ariaPressed = String(on);
     stage.classList.toggle("picking", on);
     get("area").hidden = true;
   }
@@ -467,10 +460,6 @@
   };
   stage.onpointercancel = (event) => fingers.delete(event.pointerId);
   new ResizeObserver(() => playing && showView()).observe(stage);
-  get("zoom-in").onclick = () => zoom(1.5);
-  get("zoom-out").onclick = () => zoom(1 / 1.5);
-  get("zoom-level").onclick = () => resetView();
-  get("zoom-area").onclick = () => pick(!picking);
   get("rotate").onclick = () => {
     view = { scale: 1, x: 0, y: 0, turn: (view.turn + 90) % 360 };
     showView();

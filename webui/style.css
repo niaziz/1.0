@@ -157,7 +157,6 @@ select { font: inherit; color: inherit; min-height: 44px; padding: 0 12px; borde
 #player-note:empty { display: none; }
 #map { position: absolute; left: 14px; top: 76px; border: 1px solid #ffffffb0; background: #0007; pointer-events: none; }
 #map i { position: absolute; border: 2px solid #fff; background: #ffffff38; }
-#zoom { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; align-items: center; padding: 4px; border-radius: 26px; background: #0009; }
 #controls { bottom: 0; padding: 48px 12px 8px; background: linear-gradient(#0000, #000c 60%); }
 #theater .row { display: flex; align-items: center; gap: 2px; }
 #theater .gap { flex: 1; }
@@ -174,7 +173,6 @@ select { font: inherit; color: inherit; min-height: 44px; padding: 0 12px; borde
 #go-live::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #9aa5a2; }
 #go-live.now::before { background: #7fd6a8; }
 #clock { font-variant-numeric: tabular-nums; padding-left: 4px; font-size: 14px; white-space: nowrap; }
-#theater #zoom-level { min-width: 48px; min-height: 30px; padding: 0; background: none; font-size: 12px; font-variant-numeric: tabular-nums; }
 #menu { position: absolute; right: 12px; bottom: 82px; z-index: 1; min-width: 220px; padding: 8px; border-radius: 14px; background: #141c1af2; text-shadow: none; }
 #theater #menu button { display: flex; width: 100%; justify-content: flex-start; gap: 14px; padding: 0 12px; border-radius: 10px; font-weight: 500; }
 #speed-line { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; }
@@ -184,11 +182,11 @@ select { font: inherit; color: inherit; min-height: 44px; padding: 0 12px; borde
 #clip input:not([type=checkbox]) { width: 108px; min-height: 40px; border-radius: 12px; font-variant-numeric: tabular-nums; }
 #clip-error { color: var(--problem); }
 #clip-error:empty { display: none; }
-#theater header, #zoom, #controls { transition: opacity .2s; }
+#theater header, #controls { transition: opacity .2s; }
 #theater.idle { cursor: none; }
 #theater.idle #stage { cursor: none; }
-#theater.idle header, #theater.idle #zoom, #theater.idle #controls { opacity: 0; pointer-events: none; }
-#theater.idle :is(header, #zoom, #controls) * { pointer-events: none; }
+#theater.idle header, #theater.idle #controls { opacity: 0; pointer-events: none; }
+#theater.idle :is(header, #controls) * { pointer-events: none; }
 @container (max-width: 560px) { #theater :is(#volume, #rewind, #forward) { display: none; } }
 @media (max-width: 700px) { #player, #player.wide { width: 100vw; min-width: 0; height: 100dvh; border-radius: 0; } #wide { display: none; } }
-@media (prefers-reduced-motion: reduce) { #theater header, #zoom, #controls { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #theater header, #controls { transition: none; } }
