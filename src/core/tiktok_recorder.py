@@ -325,17 +325,17 @@ class TikTokRecorder:
         return str(Path(self.output or "") / f"{name}{suffix}")
 
     def _next_recording_name(self, user: str) -> str:
-        """username_DD, then username_DD_1, username_DD_2 if already taken."""
-        base = f"{user}_{time.strftime('%d')}"
+        """`username YYYY-MM-DD HH-MM`, then with " (2)", " (3)" if taken."""
+        base = f"{user} {time.strftime('%Y-%m-%d %H-%M')}"
         folder = Path(self.output or "")
-        name, number = base, 0
+        name, number = base, 1
         # A name is taken by a finished MP4 or by an unconverted recording.
         while any(
             (folder / f"{name}{end}").exists()
             for end in (".mp4", "_flv.mp4", "_hls.ts")
         ):
             number += 1
-            name = f"{base}_{number}"
+            name = f"{base} ({number})"
         return name
 
     def _download_stream(self, live_url: str, protocol: str):

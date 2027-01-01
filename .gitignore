@@ -145,4 +145,6 @@ dmypy.json
 gui_settings.json
 webui_watching.json
 webui_push.json
+webui_library.json
+webui_avatars/
 recordings/

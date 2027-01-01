@@ -54,7 +54,54 @@ UPLOAD = """
 import sys
 sys.path.insert(0, "src")
 from upload.telegram import Telegram
-Telegram().upload(sys.argv[1])
+Telegram().upload(sys.argv[1], int(sys.argv[2]), float(sys.argv[3]))
+"""
+
+# The recorder, except that it waits for the end of a live instead of recording.
+ALERT_ONLY = LAUNCH.replace(
+    "try:\n",
+    """from core.tiktok_recorder import TikTokRecorder
+from utils.logger_manager import logger
+def wait_for_end(self, user, room_id):
+    logger.info("Alert only, not recording.")
+    while self.tiktok.is_room_alive(room_id):
+        time.sleep(60)
+TikTokRecorder.start_recording = wait_for_end
+try:
+""",
+    1,
+)
+
+# Converts a recording that a crash or power cut left behind.
+REPAIR = """
+import sys
+sys.path.insert(0, "src")
+from utils.video_management import VideoManagement
+if not VideoManagement.convert_to_mp4(sys.argv[1]):
+    sys.exit(1)
+"""
+
+# Cuts argv: source, start, seconds, target. The target appears when it is whole.
+CLIP = """
+import os, subprocess, sys
+source, start, seconds, target = sys.argv[1:]
+part = target + ".cutting"
+command = ["ffmpeg", "-v", "error", "-y", "-ss", start, "-t", seconds, "-i", source]
+if target.endswith(".mp3"):
+    command += ["-vn", "-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3"]
+elif float(seconds) <= 900:
+    # Encoding again makes the cut exact, and is quick enough for a clip.
+    command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    command += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k"]
+    command += ["-movflags", "+faststart", "-f", "mp4"]
+else:
+    command += ["-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+result = subprocess.run([*command, part], stdin=subprocess.DEVNULL)
+if result.returncode or not os.path.getsize(part):
+    if os.path.exists(part):
+        os.remove(part)
+    sys.exit(1)
+os.replace(part, target)
 """
 
 _LOG_LINE = re.compile(r"\[([*!])\] \d{4}-\d\d-\d\d \d\d:\d\d:\d\d - (.*)")
@@ -164,9 +211,9 @@ def telegram_ready():
 class Job:
     """A child process whose output lines become a status."""
 
-    def __init__(self, label, command):
+    def __init__(self, label, command, status="Starting"):
         self.label = label
-        self.status = "Starting"
+        self.status = status
         self.detail = ""
         self.error = ""
         self.lines = deque()  # log lines the window has not shown yet
@@ -218,16 +265,20 @@ _FINISHING = ("Converting", "Saved", "Uploading")
 
 
 class Recorder(Job):
+    SCRIPT = LAUNCH
+
     def __init__(self, label, args):
         self.stopping = False
         # Followers mode records several lives at once: one status can't fit all.
         self._many = "followers" in args
         self.recording_since = None
         self.online = False
+        self.creator = None  # who is live, when it is only one
         self.went_live = deque()  # names of creators whose live just started
+        self.saved = deque()  # finished files, as (path, False if damaged)
         self._stop_dir = tempfile.TemporaryDirectory(prefix="tiktok-recorder-")
         self._stop_file = Path(self._stop_dir.name) / "stop"
-        super().__init__(label, [LAUNCH, str(self._stop_file), *args])
+        super().__init__(label, [self.SCRIPT, str(self._stop_file), *args])
 
     def stop(self):
         """Asks the recorder to stop and convert. It keeps running until done."""
@@ -244,7 +295,12 @@ class Recorder(Job):
             self.error = message
         if live := re.match(r"(@\S+) is live\.", message):
             self.went_live.append(live[1])
+            self.creator = None if self._many else live[1]
             self.online = True
+        if message.startswith("Finished converting "):
+            self.saved.append((Path(message[len("Finished converting ") :]), True))
+        elif damaged := re.match(r"Converted (.+\.mp4), but ", message):
+            self.saved.append((Path(damaged[1]), False))
         if self._many:
             self._set("Watching follows", message)
         elif "Retrying in" in message:
@@ -255,6 +311,9 @@ class Recorder(Job):
             self.error = ""
             self._set("Recording", "")
             self.recording_since = self.recording_since or time.time()
+        elif message.startswith("Alert only"):
+            self.error = ""
+            self._set("Live now", "Alert only, not recording")
         elif message.startswith("Recording finished"):
             self.error = ""
             self._set("Converting", "Making the MP4")
@@ -298,12 +357,41 @@ class Recorder(Job):
         self._stop_dir.cleanup()
 
 
+class Watcher(Recorder):
+    """Tells when a creator goes live, without recording."""
+
+    SCRIPT = ALERT_ONLY
+
+
+class FileJob(Job):
+    """Makes one file. Any output is the reason why it failed."""
+
+    def __init__(self, label, status, script, *args):
+        super().__init__(label, [script, *map(str, args)], status)
+
+    def handle_line(self, line):
+        match = _LOG_LINE.match(line)
+        message = match[2] if match else line.strip()
+        if message:
+            self.lines.append(message)
+            self.error = message
+
+    def finish(self):
+        self.status = "Failed" if self.process.returncode else "Finished"
+        self.detail = self.error if self.process.returncode else ""
+
+
 class Upload(Job):
-    def __init__(self, path):
+    def __init__(self, path, part=1, start=0):
         self.done = False
-        super().__init__(f"Upload {path.name}", [UPLOAD, str(path)])
+        self.reached = [part, start]  # where a large video has to continue
+        super().__init__(
+            f"Upload {path.name}", [UPLOAD, str(path), str(part), str(start)]
+        )
 
     def handle_message(self, is_error, message):
+        if sent := re.match(r"Parts sent: (\d+), up to second ([\d.]+)", message):
+            self.reached = [int(sent[1]) + 1, float(sent[2])]
         if is_error:
             self.error = message
         elif "successfully uploaded" in message:

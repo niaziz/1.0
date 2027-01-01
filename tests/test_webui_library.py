@@ -1,0 +1,338 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections import namedtuple
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path[:0] = map(str, Path(__file__).resolve().parents[:2])
+
+from test_webui import backend, server, webui  # noqa: E402, F401
+import webui_bot  # noqa: E402
+from webui_library import Library, creator_of  # noqa: E402
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
+LINE = "[*] 2026-01-01 10:00:00 - "
+
+
+def state(server):  # noqa: F811
+    return json.loads(server("/api/state")[1])
+
+
+def wait_for(check, seconds=20):
+    deadline = time.time() + seconds
+    while not (result := check()):
+        assert time.time() < deadline, "took too long"
+        time.sleep(0.05)
+    return result
+
+
+def make_video(path, seconds=4):
+    command = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi"]
+    command += ["-i", f"testsrc=s=180x320:r=10:d={seconds}"]
+    command += ["-f", "lavfi", "-i", f"sine=d={seconds}", "-g", "10"]
+    command += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]
+    form = ["-f", "flv"] if path.name.endswith("_flv.mp4") else []
+    subprocess.run([*command, *form, str(path)], check=True)
+
+
+@pytest.fixture
+def telegram(server, monkeypatch):  # noqa: F811
+    """A connected account, and uploads that do what `results` says."""
+    manager = server.manager
+    monkeypatch.setattr(manager.telegram, "account", lambda: "sam")
+    results, uploads = [], []
+
+    class Upload(backend.Upload):
+        active = True
+
+        def __init__(self, path, part=1, start=0):
+            self.label = f"Upload {path.name}"
+            self.status = self.detail = self.error = ""
+            self.lines, self.reached = [], [part, start]
+            self.done = False
+            uploads.append(self)
+
+    monkeypatch.setattr(backend, "Upload", Upload)
+    yield SimpleNamespace(results=results, uploads=uploads)
+    for job in uploads:
+        job.active = False
+
+
+@pytest.mark.parametrize(
+    "name, creator",
+    [
+        ("l_a_d_y35 2027-01-01 17-03.mp4", "@l_a_d_y35"),
+        ("a 2027-01-01 17-03 (2).mp4", "@a"),
+        ("a 2027-01-01 17-03 clip 2.mp3", "@a"),
+        ("a 2027-01-01 17-03_flv.mp4", "@a"),
+        ("l_a_d_y35_24.mp4", "@l_a_d_y35"),
+        ("nonamme033_01_2.mp4", "@nonamme033"),
+        ("nonamme033_01_2 clip 1.mp4", "@nonamme033"),
+        ("user_77_24.mp4", "@user_77"),
+    ],
+)
+def test_creator_of(name, creator):
+    assert creator_of(name, {"@user_77"}) == creator
+
+
+def test_creators_stay_and_switch(server):  # noqa: F811
+    server("/api/start", {"targets": "a", "mode": "automatic"})
+    manager = server.manager
+
+    def creator():
+        manager.tick()
+        return state(server)["creators"][0]
+
+    assert creator()["on"] and not state(server)["jobs"]
+    # The other mode needs a new process, which starts when the old one ended.
+    assert server("/api/creator", {"name": "@a", "mode": "alert"})[0] == 200
+    assert creator()["on"]
+    wait_for(
+        lambda: (
+            creator()
+            and isinstance(manager.jobs.get(manager._active("@a")), backend.Watcher)
+        )
+    )
+    assert backend.read_json(webui.WATCHING)["watching"][0][2] == "alert"
+    server("/api/creator", {"name": "@a", "on": False})
+    wait_for(lambda: not creator()["on"] and manager._active("@a") is None)
+    assert backend.read_json(webui.WATCHING)["watching"] == []
+    server("/api/creator", {"name": "@a", "remove": True})
+    assert state(server)["creators"] == []
+    assert server("/api/creator", {"name": "../x", "on": True})[0] == 404
+
+
+def test_library_survives_a_restart(server):  # noqa: F811
+    library = server.manager.library
+    assert library.went_live("@a") and not library.went_live("@a")
+    server("/api/favourite", {"name": "a_01.mp4", "on": True})
+    library.save()
+    again = Library()
+    assert not again.went_live("@a")
+    video = server.manager.video("a_01.mp4")
+    assert again.video(video)["favourite"]
+    # Another file under the same name is not the favourite.
+    video.write_bytes(b"new")
+    assert "favourite" not in again.video(video)
+
+
+def test_failed_upload_is_tried_again(server, telegram):  # noqa: F811
+    manager = server.manager
+    assert server("/api/upload", {"name": "a_01.mp4"})[0] == 200
+    assert server("/api/upload", {"name": "a_01.mp4"})[0] == 400
+    assert server("/api/delete", {"name": "a_01.mp4"})[0] == 400
+    (job,) = telegram.uploads
+    job.handle_message(False, "Parts sent: 2, up to second 70.5")
+    job.active, job.detail = False, "No connection"
+    (video,) = state(server)["videos"]
+    assert video["error"] == "No connection"
+    assert 50 < video["queue"] - time.time() <= 60
+    manager.tick()
+    assert len(telegram.uploads) == 1
+    server("/api/upload", {"name": "a_01.mp4"})
+    assert telegram.uploads[1].reached == [3, 70.5]  # not from the beginning
+    telegram.uploads[1].active, telegram.uploads[1].done = False, True
+    (video,) = state(server)["videos"]
+    assert video["sent"] and not video["queue"] and not video["error"]
+
+
+def test_upload_gives_up_in_the_end(server, telegram):  # noqa: F811
+    path = server.manager.video("a_01.mp4")
+    server("/api/upload", {"name": "a_01.mp4"})
+    for _ in range(5):
+        telegram.uploads[-1].active = False
+        server.manager.collect()
+        if "queue" in server.manager.library.video(path):
+            server.manager.library.update(path, queue=1)
+            server.manager.tick()
+    assert len(telegram.uploads) == 5
+    assert "could not be sent" in state(server)["alerts"][-1]["text"]
+
+
+def test_recordings_are_sent_when_wanted(server, telegram, tmp_path):  # noqa: F811
+    server("/api/start", {"targets": "a", "mode": "automatic", "telegram": True})
+    job = next(iter(server.manager.jobs.values()))
+    job.handle_line(f"{LINE}Finished converting {tmp_path}/videos/a_01.mp4")
+    server.manager.tick()
+    assert [job.label for job in telegram.uploads] == ["Upload a_01.mp4"]
+
+
+def test_clean_up(server, monkeypatch, tmp_path):  # noqa: F811
+    manager, folder = server.manager, tmp_path / "videos"
+    free = [100e9]
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(webui.shutil, "disk_usage", lambda path: usage(0, 0, free[0]))
+
+    def left():
+        manager._clean_up()
+        return {path.name for path in manager.files()}
+
+    names = {"old.mp4", "sent.mp4", "sent_old.mp4", "star.mp4", "new.mp4"}
+    (folder / "a_01.mp4").unlink()
+    for name in names:
+        (folder / name).write_bytes(b"x")
+    for name in ("old.mp4", "sent_old.mp4", "star.mp4"):
+        past = time.time() - 9 * 86400
+        os.utime(folder / name, (past, past))
+    for name in ("sent.mp4", "sent_old.mp4", "star.mp4"):
+        manager.library.update(folder / name, sent=1)
+    manager.library.update(folder / "star.mp4", favourite=True)
+
+    assert left() == names  # nothing is deleted unless asked for
+    free[0] = 1e9
+    assert left() == names
+    assert state(server)["low"] and len(state(server)["alerts"]) == 1
+
+    assert server("/api/settings", {"clean_sent": "x"})[0] == 400
+    server("/api/settings", {"clean_sent": "low"})
+    monkeypatch.setattr(  # enough room once one is gone
+        webui.shutil,
+        "disk_usage",
+        lambda path: usage(0, 0, 1e9 if (folder / "sent_old.mp4").exists() else 9e9),
+    )
+    assert left() == names - {"sent_old.mp4"}
+    server("/api/settings", {"clean_sent": "always"})
+    assert left() == {"old.mp4", "star.mp4", "new.mp4"}
+    server("/api/settings", {"clean_sent": "", "clean_days": "7"})
+    assert left() == {"star.mp4", "new.mp4"}
+
+
+@needs_ffmpeg
+def test_clip_and_sound(server, tmp_path):  # noqa: F811
+    folder = tmp_path / "videos"
+    make_video(folder / "b_01.mp4")
+    clip = {"name": "b_01.mp4", "start": 1.5, "end": 3}
+    for bad in ({"end": 1}, {"start": -1}, {"end": "nan"}):
+        assert server("/api/clip", {**clip, **bad})[0] == 400
+    assert server("/api/clip", clip)[0] == 200
+    assert server("/api/clip", {**clip, "sound": True})[0] == 200
+    names = {"b_01 clip 1.mp4", "b_01 clip 2.mp3"}
+    wait_for(lambda: names <= {video["name"] for video in state(server)["videos"]})
+    for name in names:
+        assert webui.duration(folder / name) == pytest.approx(1.5, abs=0.15)
+    assert not list(folder.glob("*.cutting"))
+
+
+@needs_ffmpeg
+def test_left_over_recording_is_repaired(server, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setattr(backend, "ROOT", webui.ROOT)
+    raw = tmp_path / "videos" / "b 2027-01-01 10-00_flv.mp4"
+    make_video(raw)
+    manager = server.manager
+    manager._repair()
+    assert not manager.jobs  # it may still be recorded
+    os.utime(raw, (time.time() - 3600,) * 2)
+    manager._repair()
+    videos = wait_for(
+        lambda: [v for v in state(server)["videos"] if v["name"].startswith("b ")]
+    )
+    assert videos[0]["creator"] == "@b" and not raw.exists()
+
+
+@needs_ffmpeg
+def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path):  # noqa: F811
+    source = tmp_path / "source_flv.mp4"
+    make_video(source, 12)
+    data = source.read_bytes()
+    raw = tmp_path / "videos" / "a 2027-01-01 10-00_flv.mp4"
+    assert server("/live/@a")[0] == 404
+    server("/api/start", {"targets": "a", "mode": "automatic"})
+    half = len(data) // 2
+    # A reconnect leaves a second FLV header in the middle of the file.
+    raw.write_bytes(data + data[:half])
+    assert state(server)["recording"] == ["@a"]
+    got = []
+
+    def play():
+        done = []
+
+        def write(chunk):
+            got.append(chunk)
+            if len(got) == 1:
+                with raw.open("ab") as file:
+                    file.write(data[half:])
+                done.append(True)
+
+        webui.webui_live.play(raw, lambda: not done, write)
+
+    play()
+    played = tmp_path / "played.mp4"
+    played.write_bytes(b"".join(got))
+    command = ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0"]
+    command += ["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"]
+    result = subprocess.run(
+        [*command, str(played)], capture_output=True, text=True, check=True
+    )
+    assert int(result.stdout) > 235 and not result.stderr
+
+
+def test_bot_commands(server):  # noqa: F811
+    def say(text):
+        return webui_bot.answer(server.manager, text)
+
+    assert "Nobody" in say("/status") or "free" in say("/status")
+    assert "@sam.1 from now on" in say("/watch Sam.1")
+    assert state(server)["creators"][0]["on"]
+    assert "@sam.1" in say("/status@my_bot")
+    assert "Not in your list" in say("/stop x")
+    assert "Stopped @sam.1" in say("/stop Sam.1")
+    assert not state(server)["creators"][0]["on"]
+    assert "not a TikTok username" in say("/watch a/b")
+    assert "/watch:" in say("hello")
+
+
+def test_bot_obeys_only_its_owner(server, monkeypatch):  # noqa: F811
+    backend.write_private_json(backend.TELEGRAM, {"bot_token": "1:a", "bot_chat": 7})
+    now = time.time()
+    updates = [
+        {"chat": {"id": 8}, "text": "/watch stranger", "date": now},
+        {"chat": {"id": 7}, "text": "/watch late", "date": now - 3600},
+        {"chat": {"id": 7}, "text": "/watch mine", "date": now},
+    ]
+
+    class Stop(Exception):
+        pass
+
+    def call(token, method, **data):
+        if method == "getUpdates":
+            if data["offset"]:
+                raise Stop
+            return [{"update_id": n, "message": m} for n, m in enumerate(updates, 1)]
+
+    monkeypatch.setattr(webui_bot, "_call", call)
+    with pytest.raises(Stop):
+        webui_bot.listen(server.manager)
+    assert list(server.manager.library.creators) == ["@mine"]
+
+
+def test_alert_only_never_records(tmp_path, monkeypatch):
+    """The real recorder in the real process, with a TikTok of its own."""
+    fake = f"""
+import sys
+sys.path.insert(0, {str(webui.ROOT / "src")!r})
+from core.tiktok_api import TikTokAPI
+TikTokAPI.get_room_id_from_user = lambda *a: "1"
+TikTokAPI.is_country_blacklisted = lambda *a: False
+TikTokAPI.is_room_alive = lambda *a: True
+"""
+    script = backend.ALERT_ONLY.replace(
+        "from core.tiktok_recorder", fake.strip() + "\nfrom core.tiktok_recorder", 1
+    )
+    monkeypatch.setattr(backend.Watcher, "SCRIPT", script)
+    settings = {**backend.DEFAULTS, "output": str(tmp_path)}
+    job = backend.Watcher("@a", ["-user", "a", *backend.build_args(settings)])
+    try:
+        wait_for(lambda: job.status == "Live now" or not job.active)
+        assert list(job.went_live) == ["@a"], list(job.lines)
+        job.stop()
+        wait_for(lambda: not job.active)
+    finally:
+        job.process.kill()
+    assert job.status == "Stopped"
+    assert list(tmp_path.iterdir()) == []

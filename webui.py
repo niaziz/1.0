@@ -3,6 +3,7 @@
 import base64
 import hmac
 import json
+import math
 import os
 import re
 import shutil
@@ -12,6 +13,7 @@ import sys
 import time
 import traceback
 from collections import deque
+from contextlib import suppress
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -20,8 +22,12 @@ from threading import Event, RLock, Thread
 from urllib.parse import unquote, urlparse
 
 import gui_backend as backend
-from control import ROOT, finished_videos
+import webui_avatars as avatars
 import webui_bot as bot
+import webui_live
+from control import ROOT
+from webui_avatars import Avatars
+from webui_library import RAW_ENDS, Library, creator_of
 from webui_push import Push
 from webui_telegram import TelegramLogin
 
@@ -34,12 +40,13 @@ LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
 ADDRESS = "tiktokinberlin.localhost"
 SECRETS = ("sessionid_ss", "api_hash")
 EDITABLE = ("interval", "max_minutes", "proxy", "bitrate")
-# A live that drops and comes back within this time is not news.
-SAME_LIVE_SECONDS = 15 * 60
+RETRY_MINUTES = (1, 5, 15, 60)
+# What a killed upload or cut leaves behind.
+UNFINISHED = (".sending", ".cutting")
 
 
 class Manager:
-    """The running jobs, shared by all browser tabs."""
+    """The creators and the running jobs, shared by all browser tabs."""
 
     def __init__(self):
         self.lock = RLock()
@@ -47,13 +54,19 @@ class Manager:
         self.jobs = {}
         # job id -> [label, recorder arguments, mode, send to Telegram]
         self.targets = {}
+        self.restarts = set()  # creators to start again once their job has ended
+        self.library = Library()
+        self.avatars = Avatars()
         self.push = Push()
         self.telegram = TelegramLogin()
         self.alerts = deque(maxlen=50)
         self.alert_ids = count(1)
-        self.last_live = {}
         self.log = deque(maxlen=400)
         self.log_ids = count(1)
+        self.started = time.time()
+        self.repaired = set()
+        self.low = False
+        self.next_housekeeping = 0
         self.closing = False
 
     def settings(self):
@@ -65,8 +78,10 @@ class Manager:
     def folder(self):
         return Path(self.settings()["output"]).expanduser()
 
+    # Recorders
+
     def start(self, text, mode, telegram=False):
-        if mode not in ("automatic", "manual", "followers"):
+        if mode not in ("automatic", "manual", "alert", "followers"):
             raise ValueError("Unknown mode.")
         if telegram and not self.telegram.account():
             raise ValueError("Log in to Telegram first.")
@@ -79,28 +94,92 @@ class Manager:
             if not targets:
                 raise ValueError("Enter a TikTok username or link.")
         with self.lock:
-            busy = {job.label for job in self.jobs.values() if job.active}
-            skipped = [label for label, _ in targets if label in busy]
+            backend.build_args({**self.settings(), "telegram": False})
+            skipped = []
             for label, target in targets:
-                if label not in busy:
+                job = self._active(label)
+                if label.startswith("@"):
+                    self.library.creator(label, telegram=telegram)
+                    if mode != "manual":
+                        self.change_creator(label, on=True, mode=mode)
+                        continue
+                if job:
+                    skipped.append(label)
+                else:
                     self._start(label, target, mode, telegram)
             self._remember()
         return f"Already running: {', '.join(skipped)}" if skipped else ""
 
+    def _active(self, label):
+        """The id of the running job with this label, or None."""
+        for number, job in self.jobs.items():
+            if job.active and job.label == label:
+                return number
+
     def _start(self, label, target, mode, telegram=False):
-        args = backend.build_args(
-            {**self.settings(), "mode": mode, "telegram": telegram}
-        )
-        job = backend.Recorder(label, [*target, *args])
-        self.targets[self._add(job)] = [label, target, mode, telegram]
+        # The page sends the videos itself, so the recorder never does.
+        settings = {**self.settings(), "mode": mode, "telegram": False}
+        if mode == "alert":
+            settings["mode"] = "automatic"
+        args = backend.build_args(settings)
+        kind = backend.Watcher if mode == "alert" else backend.Recorder
+        number = self._add(kind(label, [*target, *args]))
+        self.targets[number] = [label, target, mode, telegram]
 
     def _add(self, job):
-        if self.closing:
-            raise ValueError("The server is shutting down.")
         self.clear(job.label)
         number = next(self.ids)
         self.jobs[number] = job
         return number
+
+    def change_creator(self, name, on=None, mode=None, telegram=None, remove=False):
+        if not re.fullmatch(r"@[\w.]+", name):
+            raise KeyError(name)
+        if mode not in (None, "automatic", "alert"):
+            raise ValueError("Unknown mode.")
+        if telegram and not self.telegram.account():
+            raise ValueError("Log in to Telegram first.")
+        with self.lock:
+            if remove:
+                self.restarts.discard(name)
+                if number := self._active(name):
+                    self.stop(number)
+                self.library.remove_creator(name)
+                self._remember()
+                return
+            new = {"mode": mode, "telegram": telegram}
+            creator = self.library.creator(
+                name, **{key: value for key, value in new.items() if value is not None}
+            )
+            number = self._active(name)
+            job = self.jobs.get(number)
+            running = bool(job and not job.stopping)
+            if on is None:
+                if running and self.targets[number][2] == "manual":
+                    return
+                on = running or name in self.restarts
+            if not on:
+                self.restarts.discard(name)
+                if running:
+                    self.stop(number)
+            elif running:
+                # Only a new process can do the other thing. "Right now" ends by
+                # itself, and is followed by the creator's own way.
+                if self.targets[number][2] != creator["mode"]:
+                    self.restarts.add(name)
+                    if self.targets[number][2] != "manual":
+                        self.stop(number)
+            else:
+                self.restarts.add(name)
+                self._restart()
+            self._remember()
+
+    def _restart(self):
+        for name in list(self.restarts):
+            if self.closing or self._active(name):
+                continue
+            self.restarts.discard(name)
+            self._start(name, ["-user", name[1:]], self.library.creator(name)["mode"])
 
     def _remember(self):
         """Keep the watch list on disk. Shutting down must not empty it."""
@@ -112,20 +191,35 @@ class Manager:
             if target[2] != "manual"
             and self.jobs[number].active
             and not self.jobs[number].stopping
+            and target[0] not in self.restarts
         ]
+        for name in sorted(self.restarts):
+            mode = self.library.creator(name)["mode"]
+            watching.append([name, ["-user", name[1:]], mode, False])
         if backend.read_json(WATCHING).get("watching", []) != watching:
             backend.write_private_json(WATCHING, {"watching": watching})
 
     def resume(self):
-        for label, *target in backend.read_json(WATCHING).get("watching", []):
+        """After a start: watch whoever was watched, and tidy up."""
+        for label, target, mode, telegram in backend.read_json(WATCHING).get(
+            "watching", []
+        ):
             try:
                 with self.lock:
-                    self._start(label, *target)
+                    # Lists from before there were saved creators fill them.
+                    if label.startswith("@") and label not in self.library.creators:
+                        self.library.creator(label, mode=mode, telegram=telegram)
+                    self._start(label, target, mode, telegram)
             except (ValueError, OSError) as error:
                 print(f"Could not resume {label}: {error}", flush=True)
+        for end in UNFINISHED:
+            for path in self.folder().glob(f"*{end}"):
+                path.unlink(missing_ok=True)
 
     def stop(self, number=None):
         with self.lock:
+            if number is None and not self.closing:
+                self.restarts.clear()
             jobs = self.jobs.values() if number is None else [self.jobs[number]]
             for job in jobs:
                 if isinstance(job, backend.Recorder):
@@ -135,37 +229,295 @@ class Manager:
     def clear(self, label=None):
         """Forget the finished jobs, or only the ones with this label."""
         with self.lock:
-            self.collect_log()
-            for number, job in list(self.jobs.items()):
-                if not job.active and label in (None, job.label):
-                    del self.jobs[number]
-                    self.targets.pop(number, None)
+            ended = [
+                number
+                for number, job in self.jobs.items()
+                if not job.active and label in (None, job.label)
+            ]
+            self.collect()
+            for number in ended:
+                self.jobs.pop(number, None)
+                self.targets.pop(number, None)
+
+    # Videos
+
+    def files(self):
+        """The finished videos and sounds, newest first."""
+        with suppress(OSError):
+            paths = list(self.folder().iterdir())
+            names = {path.name for path in paths}
+            found = []
+            for path in paths:
+                if path.suffix not in (".mp4", ".mp3") or path.name.endswith(RAW_ENDS):
+                    continue
+                # A raw file beside it means that it is still being made, or that
+                # the recording was damaged and is kept.
+                unfinished = any(f"{path.stem}{end}" in names for end in RAW_ENDS)
+                known = self.library.videos.get(path.name, {})
+                if unfinished and not known.get("damaged"):
+                    continue
+                with suppress(OSError):  # deleted this moment
+                    found.append((path.stat().st_mtime, path))
+            return [path for _, path in sorted(found, reverse=True)]
+        return []
 
     def video(self, name):
-        for path in finished_videos(self.folder()):
+        for path in self.files():
             if path.name == name:
                 return path
         raise FileNotFoundError(name)
 
+    def busy(self, path):
+        """Whether a running job reads this file."""
+        return any(
+            job.active and getattr(job, "source", None) == path.name
+            for job in self.jobs.values()
+        )
+
+    def delete(self, path):
+        with self.lock:
+            if self.busy(path):
+                raise ValueError("This video is being sent or cut. Try again later.")
+            path.unlink()
+            # Otherwise it would come back: what is left over gets repaired.
+            for end in RAW_ENDS:
+                path.with_name(f"{path.stem}{end}").unlink(missing_ok=True)
+            self.library.forget(path.name)
+
+    def favourite(self, name, on):
+        self.library.update(self.video(name), favourite=True if on else None)
+
+    def clip(self, name, start, end, sound=False, telegram=False):
+        if telegram and not self.telegram.account():
+            raise ValueError("Log in to Telegram first.")
+        start, end = float(start), float(end)
+        if not (math.isfinite(end) and 0 <= start and end - start >= 0.5):
+            raise ValueError("The end has to be after the start.")
+        path = self.video(name).resolve()
+        with self.lock:
+            taken = {getattr(job, "target", None) for job in self.jobs.values()}
+            for number in count(1):
+                stem = f"{path.stem} clip {number}"
+                both = [path.with_name(f"{stem}{end}") for end in (".mp4", ".mp3")]
+                if not any(file.exists() or file in taken for file in both):
+                    break
+            target = both[bool(sound)]
+            job = backend.FileJob(
+                target.name,
+                "Cutting",
+                backend.CLIP,
+                *(path, round(start, 3), round(end - start, 3), target),
+            )
+            job.source, job.target, job.send = path.name, target, telegram
+            self._add(job)
+
     def upload(self, name):
         if not self.telegram.account():
             raise ValueError("Log in to Telegram first.")
-        path = self.video(name).resolve()
+        path = self.video(name)
         with self.lock:
-            if any(
-                job.active and job.label == f"Upload {path.name}"
-                for job in self.jobs.values()
-            ):
+            if self.busy(path):
                 raise ValueError("This video is already being uploaded.")
-            self._add(backend.Upload(path))
+            self.queue(path)
+            self._next_upload()
+
+    def queue(self, path):
+        with suppress(OSError):
+            self.library.update(path, queue=time.time(), tries=None, error=None)
+
+    def _next_upload(self):
+        """One at a time, as they share the Telegram login."""
+        if (
+            self.closing
+            or any(
+                job.active and isinstance(job, backend.Upload)
+                for job in self.jobs.values()
+            )
+            or not self.telegram.account()
+        ):
+            return
+        now = time.time()
+        waiting = [
+            (entry["queue"], name)
+            for name, entry in self.library.videos.items()
+            if entry.get("queue", math.inf) <= now
+        ]
+        for _, name in sorted(waiting):
+            path = self.folder() / name
+            if not path.is_file():
+                continue
+            entry = self.library.video(path)
+            if "queue" not in entry:  # another file under the same name
+                continue
+            job = backend.Upload(path.resolve(), *entry.get("reached", [1, 0]))
+            job.source = name
+            self._add(job)
+            return
+
+    def _upload_ended(self, job):
+        path = self.folder() / job.source
+        if not path.is_file():
+            return
+        if job.done:
+            values = dict.fromkeys(("queue", "tries", "error", "reached"))
+            self.library.update(path, sent=time.time(), **values)
+            return
+        tries = self.library.video(path).get("tries", 0) + 1
+        again = tries <= len(RETRY_MINUTES)
+        self.library.update(
+            path,
+            tries=tries,
+            error=job.detail,
+            queue=time.time() + RETRY_MINUTES[tries - 1] * 60 if again else None,
+        )
+        if not again:
+            self.alert(text=f"{job.source} could not be sent to Telegram")
+
+    # What happens by itself
+
+    def tick(self):
+        with self.lock:
+            self.collect()
+            self._restart()
+            self._next_upload()
+            if time.time() >= self.next_housekeeping:
+                self.next_housekeeping = time.time() + 30
+                self._note_lives()
+                self._clean_up()
+                self._repair()
+            names = list(self.library.creators)
+        self.avatars.fetch_next(names, self.settings()["proxy"].strip())
+        self._measure_one()
+        self.library.save()
+
+    def collect(self):
+        """Take the news from all jobs."""
+        with self.lock:
+            ended = [n for n, job in self.jobs.items() if not job.active]
+            self.collect_log()
+            self.collect_alerts()
+            for number, job in list(self.jobs.items()):
+                saved = getattr(job, "saved", ())
+                while saved:
+                    path, whole = saved.popleft()
+                    with suppress(OSError):
+                        self.library.update(path, damaged=None if whole else True)
+                    if self._sends(number):
+                        self.queue(path)
+                if isinstance(job, backend.Upload):
+                    path = self.folder() / job.source
+                    if job.reached[0] > 1 and path.is_file():
+                        self.library.update(path, reached=job.reached)
+                    if number in ended:
+                        self._upload_ended(job)
+                        del self.jobs[number]
+                elif number in ended and isinstance(job, backend.FileJob):
+                    if job.status == "Finished":
+                        self._file_made(job)
+                        del self.jobs[number]
+
+    def _sends(self, number):
+        if number not in self.targets:
+            return False
+        label, _, _, telegram = self.targets[number]
+        if creator := self.library.creators.get(label):
+            return creator["telegram"]
+        return telegram
+
+    def _file_made(self, job):
+        path = job.target
+        raw = getattr(job, "raw", None)
+        if raw:
+            with suppress(OSError):
+                self.library.update(path, damaged=raw.exists() or None)
+        if job.send:
+            self.queue(path)
+
+    def _note_lives(self):
+        for job in self.jobs.values():
+            if job.active and getattr(job, "online", False) and job.creator:
+                self.library.still_live(job.creator)
+
+    def _clean_up(self):
+        folder, options = self.folder(), self.library.options
+        if not folder.exists():
+            return
+        limit = int(options["low_gb"] or 0) * 1e9
+
+        def low():
+            return shutil.disk_usage(folder).free < limit
+
+        now = time.time()
+        for path in reversed(self.files()):
+            with suppress(OSError, ValueError):
+                known = self.library.video(path)
+                if known.get("favourite") or "queue" in known or self.busy(path):
+                    continue
+                age = now - path.stat().st_mtime
+                if options["clean_days"] and age > int(options["clean_days"]) * 86400:
+                    reason = f"older than {options['clean_days']} days"
+                elif "sent" in known and options["clean_sent"] == "always":
+                    reason = "sent to Telegram"
+                elif "sent" in known and options["clean_sent"] == "low" and low():
+                    reason = "sent to Telegram, and the disk is nearly full"
+                else:
+                    continue
+                self.delete(path)
+                self.note("Clean-up", f"Deleted {path.name}: {reason}.")
+        was_low, self.low = self.low, low()
+        if self.low and not was_low:
+            free = shutil.disk_usage(folder).free / 1e9
+            self.alert(text=f"Only {free:.1f} GB left for recordings")
+
+    def _repair(self):
+        """Convert recordings that a crash or power cut left behind."""
+        if self.closing or any(
+            hasattr(job, "raw") and job.active for job in self.jobs.values()
+        ):
+            return
+        # Anything newer may belong to a recorder that is at work.
+        before = min(self.started, time.time() - 600)
+        for end in RAW_ENDS:
+            for raw in self.folder().glob(f"*{end}"):
+                target = raw.with_name(raw.name.removesuffix(end) + ".mp4")
+                with suppress(OSError):
+                    if (
+                        raw.name in self.repaired
+                        or raw.stat().st_mtime > before
+                        or self.library.videos.get(target.name, {}).get("damaged")
+                    ):
+                        continue
+                    self.repaired.add(raw.name)
+                    raw, target = raw.resolve(), target.resolve()
+                    job = backend.FileJob(
+                        f"Repair {target.name}", "Converting", backend.REPAIR, raw
+                    )
+                    creator = self.library.creators.get(
+                        creator_of(target.name, self.library.creators), {}
+                    )
+                    job.raw, job.target = raw, target
+                    job.send = creator.get("telegram", False)
+                    self._add(job)
+                    return
+
+    def _measure_one(self):
+        for path in self.files():
+            with suppress(OSError):
+                if "duration" not in self.library.video(path):
+                    self.library.update(path, duration=duration(path))
+                    return
+
+    def note(self, label, text):
+        with self.lock:
+            line = [time.strftime("%H:%M:%S"), label, text]
+            self.log.append([next(self.log_ids), *line])
+            print(*line, sep="  ", flush=True)
 
     def collect_log(self):
         with self.lock:
             for job in self.jobs.values():
                 while job.lines:
-                    line = [time.strftime("%H:%M:%S"), job.label, job.lines.popleft()]
-                    self.log.append([next(self.log_ids), *line])
-                    print(*line, sep="  ", flush=True)
+                    self.note(job.label, job.lines.popleft())
 
     def collect_alerts(self):
         """Notify about creators who just went live."""
@@ -174,67 +526,115 @@ class Manager:
                 lives = getattr(job, "went_live", ())
                 while lives:
                     name = lives.popleft()
-                    last = self.last_live.get(name, 0)
-                    self.last_live[name] = time.time()
+                    new = self.library.went_live(name)
                     # Whoever presses "right now" knows that the live is on.
-                    if (
-                        self.targets[number][2] != "manual"
-                        and time.time() - last > SAME_LIVE_SECONDS
-                    ):
+                    if new and self.targets[number][2] != "manual":
                         self.alert(name)
 
-    def alert(self, name):
+    def alert(self, name="", text=""):
         with self.lock:
-            alert = {"id": next(self.alert_ids), "name": name, "time": time.time()}
-            self.alerts.append(alert)
+            number, now = next(self.alert_ids), time.time()
+            self.alerts.append({"id": number, "name": name, "text": text, "time": now})
         self.push.send()
         if name:
-            text = f"🟢 {name} is live"
+            message = f"🟢 {name} is live"
             if re.fullmatch(r"@[\w.]+", name):
-                text += f"\nhttps://www.tiktok.com/{name}/live"
-            bot.send(text)
+                message += f"\nhttps://www.tiktok.com/{name}/live"
+            bot.send(message)
+        elif text:
+            bot.send(f"⚠️ {text}")
 
     def recent_alerts(self):
         """What a push is about: the last minute's news, or else the latest."""
         alerts = list(self.alerts)
         return [a for a in alerts if time.time() - a["time"] < 60] or alerts[-1:]
 
+    # What the page shows
+
+    def raw_files(self):
+        """creator -> the file that is being recorded right now."""
+        found = {}
+        if any(
+            job.active and isinstance(job, backend.Recorder)
+            for job in self.jobs.values()
+        ):
+            for end in RAW_ENDS:
+                for path in self.folder().glob(f"*{end}"):
+                    if recording(path):
+                        name = creator_of(path.name, self.library.creators)
+                        found[name] = path
+        return found
+
+    def _show_job(self, number, job):
+        return {
+            "id": number,
+            "name": job.label,
+            "status": job.status,
+            "detail": job.detail,
+            "since": getattr(job, "recording_since", None),
+            "active": job.active,
+            "telegram": self._sends(number),
+            "creator": getattr(job, "creator", None),
+            "stoppable": isinstance(job, backend.Recorder)
+            and job.active
+            and not job.stopping,
+        }
+
+    def _show_creator(self, name, job):
+        lives = self.library.lives.get(name)
+        return {
+            **self.library.creators[name],
+            "name": name,
+            "on": name in self.restarts or bool(job and job["stoppable"]),
+            "job": job,
+            "avatar": avatars.version(name),
+            "last": lives[-1] if lives else None,
+        }
+
+    def _show_video(self, path):
+        info, known = path.stat(), self.library.video(path)
+        return {
+            "name": path.name,
+            "creator": creator_of(path.name, self.library.creators),
+            "size": info.st_size,
+            "time": info.st_mtime,
+            **{
+                key: known.get(key)
+                for key in ("favourite", "duration", "sent", "queue", "error", "tries")
+            },
+        }
+
     def state(self):
         with self.lock:
-            self.collect_log()
-            jobs = [
-                {
-                    "id": number,
-                    "name": job.label,
-                    "status": job.status,
-                    "detail": job.detail,
-                    "since": getattr(job, "recording_since", None),
-                    "active": job.active,
-                    "telegram": self.targets.get(number, [False])[-1],
-                    "stoppable": isinstance(job, backend.Recorder)
-                    and job.active
-                    and not job.stopping,
-                }
-                for number, job in self.jobs.items()
+            self.collect()
+            jobs = {n: self._show_job(n, job) for n, job in self.jobs.items()}
+            latest = {job["name"]: job for job in jobs.values()}
+            creators = [
+                self._show_creator(name, latest.get(name))
+                for name in self.library.creators
             ]
             log = list(self.log)
+            videos = []
+            for path in self.files():
+                with suppress(OSError):
+                    videos.append(self._show_video(path))
+            recording_now = sorted(self.raw_files())
         folder = self.folder()
-        videos = []
-        for path in reversed(finished_videos(folder)):
-            info = path.stat()
-            videos.append(
-                {"name": path.name, "size": info.st_size, "time": info.st_mtime}
-            )
         free = shutil.disk_usage(folder).free if folder.exists() else None
         return {
             "now": time.time(),
-            "jobs": jobs,
+            "creators": creators,
+            "jobs": [
+                job for job in jobs.values() if job["name"] not in self.library.creators
+            ],
+            "recording": recording_now,
             "videos": videos,
             "log": log,
             "alerts": list(self.alerts),
             "telegram": self.telegram.account(),
             "bot": bot.name(),
             "free": free,
+            "low": self.low,
         }
 
     def public_settings(self):
@@ -246,6 +646,7 @@ class Manager:
         }
         return {
             **{key: settings[key] for key in (*EDITABLE, "mode")},
+            **self.library.options,
             "api_id": str(logins.get("api_id", "")),
             "chat_id": str(logins.get("chat_id", "me")),
             "saved": {key: bool(logins.get(key)) for key in SECRETS},
@@ -263,8 +664,11 @@ class Manager:
         }
         with self.lock:
             backend.build_args({**settings, "telegram": False})
+            self.library.set_options(data)
             backend.save_logins(logins)
             backend.write_private_json(backend.SETTINGS, settings)
+            self.library.save()
+            self.next_housekeeping = 0
 
     def shut_down(self):
         """Stop everything and wait until the videos are converted."""
@@ -272,9 +676,31 @@ class Manager:
             self.closing = True
         self.stop()
         while any(job.active for job in list(self.jobs.values())):
-            self.collect_log()
+            self.collect()
             time.sleep(0.2)
-        self.collect_log()
+        self.collect()
+        self.library.save()
+
+
+def recording(path):
+    """Whether the file grew a moment ago."""
+    try:
+        return time.time() - path.stat().st_mtime < 60
+    except OSError:
+        return False
+
+
+def duration(path):
+    """Seconds, or 0 if FFmpeg cannot tell."""
+    command = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
+    command += ["-of", "csv=p=0", str(path)]
+    try:
+        result = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, timeout=20
+        )
+        return float(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
 
 
 @lru_cache(maxsize=200)
@@ -354,6 +780,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.manager.recent_alerts())
             elif path == "/api/push":
                 self._json({"key": self.manager.push.public_key()})
+            elif path.startswith("/api/lives/"):
+                name = path.removeprefix("/api/lives/")
+                self._json(self.manager.library.lives.get(name, []))
+            elif path.startswith("/avatar/"):
+                image = avatars.path(path.removeprefix("/avatar/")).read_bytes()
+                self._send(200, image, avatars.kind(image))
+            elif path.startswith("/live/"):
+                self._live(path.removeprefix("/live/"))
             elif path.startswith("/thumb/"):
                 video = self.manager.video(path.removeprefix("/thumb/"))
                 image = thumbnail(video, video.stat().st_mtime)
@@ -368,8 +802,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, page.read_bytes(), kind)
         except FileNotFoundError:
             self._send(404, b"Not found", "text/plain")
-        except ConnectionError:
+        except (ConnectionError, TimeoutError):
             self.close_connection = True  # the browser left, e.g. while seeking
+
+    def _live(self, creator):
+        path = self.manager.raw_files().get(creator)
+        if path is None:
+            raise FileNotFoundError(creator)
+        # Nobody knows the length yet, so the end of the connection is the end.
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        webui_live.play(path, lambda: recording(path), self.wfile.write)
 
     def _video(self, path):
         size = path.stat().st_size
@@ -386,7 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(416, b"", "text/plain")
                 return
         self.send_response(status)
-        self.send_header("Content-Type", "video/mp4")
+        kind = "audio/mpeg" if path.suffix == ".mp3" else "video/mp4"
+        self.send_header("Content-Type", kind)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(last - first + 1))
         if status == 206:
@@ -436,7 +884,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             return manager.upload(data["name"])
         if path == "/api/delete":
-            return manager.video(data["name"]).unlink()
+            return manager.delete(manager.video(data["name"]))
+        if path == "/api/favourite":
+            return manager.favourite(data["name"], data["on"] is True)
+        if path == "/api/clip":
+            return manager.clip(
+                *(data["name"], data["start"], data["end"]),
+                *(data.get("sound") is True, data.get("telegram") is True),
+            )
+        if path == "/api/creator":
+            flags = {
+                key: data[key]
+                for key in ("on", "telegram", "remove")
+                if isinstance(data.get(key), bool)
+            }
+            return manager.change_creator(data["name"], mode=data.get("mode"), **flags)
         if path == "/api/settings":
             return manager.save_settings(data)
         if path == "/api/push":
@@ -466,9 +928,12 @@ def main():
     stop = Event()
     for name in ("SIGINT", "SIGTERM"):
         signal.signal(getattr(signal, name), lambda *_: stop.set())
+    Thread(target=bot.listen, args=(manager,), daemon=True).start()
     while not stop.wait(0.5):
-        manager.collect_log()
-        manager.collect_alerts()
+        try:
+            manager.tick()
+        except Exception:  # one bad file must not end the alerts
+            traceback.print_exc()
     print("Stopping. Recordings are being converted...", flush=True)
     manager.shut_down()
 

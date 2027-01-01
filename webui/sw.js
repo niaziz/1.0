@@ -4,13 +4,14 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-function show({ id, name }) {
+function show({ id, name, text }) {
+  if (text) return self.registration.showNotification(text, { tag: `live-${id}`, body: "Click to open the recorder.", data: "/" });
   return self.registration.showNotification(
     name ? `${name} is live` : "Notifications work",
     {
       // The tag keeps a repeated alert from showing twice.
       tag: `live-${id}`,
-      body: name ? "Recording has started. Click to watch on TikTok." : "You will hear when a creator goes live.",
+      body: name ? "Click to watch on TikTok." : "You will hear when a creator goes live.",
       data: /^@[\w.]+$/.test(name) ? `https://www.tiktok.com/${name}/live` : "/",
     },
   );

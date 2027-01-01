@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 import subprocess
 import sys
@@ -93,3 +94,29 @@ def test_upload_is_a_playable_video_without_a_caption(video, monkeypatch):
     assert shown.supports_streaming
     uploaded = b"".join(r.bytes for r in sent[:-1] if r.file_id == media.file.id)
     assert uploaded.index(b"moov") < uploaded.index(b"mdat")
+
+
+def test_large_video_goes_in_parts(tmp_path):
+    video = tmp_path / "creator_01.mp4"
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=180x320:d=20"]
+    subprocess.run([*command, "-c:v", "mpeg4", str(video)], check=True)
+    limit = video.stat().st_size // 2
+    names, seconds = [], []
+
+    class Sender(telegram.Telegram):
+        def __init__(self):
+            pass
+
+        async def _send(self, file_path, name):
+            assert Path(file_path).stat().st_size <= limit
+            names.append(name)
+            seconds.append(telegram.describe_video(file_path)[0]["duration"])
+
+    asyncio.run(Sender()._send_in_parts(str(video), limit, 1, 0))
+    count = len(names)
+    assert count >= 2 and names[0] == "creator_01 part 1.mp4"
+    assert sum(seconds) >= 20
+    assert list(tmp_path.iterdir()) == [video]
+    names.clear()
+    asyncio.run(Sender()._send_in_parts(str(video), limit, count, 17))
+    assert names == [f"creator_01 part {count}.mp4"]

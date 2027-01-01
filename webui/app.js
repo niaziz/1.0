@@ -39,6 +39,7 @@ async function act(path, data = {}) {
 
 const KINDS = {
   Recording: "live",
+  "Live now": "live",
   "Waiting for live": "waiting",
   "Watching follows": "waiting",
   Starting: "waiting",
@@ -46,6 +47,8 @@ const KINDS = {
   Failed: "problem",
   Converting: "busy",
   Uploading: "busy",
+  Cutting: "busy",
+  Off: "off",
   Stopping: "busy",
   Saved: "done",
   Finished: "done",
@@ -70,48 +73,128 @@ function hue(name) {
   }
   return (200 + hues[name] * 137.5) % 360;
 }
-// Files are named creator_DAY.mp4, or creator_DAY_NUMBER.mp4 for later ones.
-function creator(file) {
-  const name = `@${file.replace(/_\d+\.mp4$/, "")}`;
-  return name in hues ? name : name.replace(/_\d+$/, "");
-}
 function tint(element, name) {
   element.style.setProperty("--hue", hue(name));
   return element;
 }
 
+// A picture, or the first letter without one.
+function face(name, version) {
+  const box = tint(make("span", { className: "face", ariaHidden: "true" }, name.replace("@", "")[0].toUpperCase()), name);
+  if (version) {
+    const image = make("img", { src: `/avatar/${encodeURIComponent(name)}?${version}`, alt: "" });
+    image.onerror = () => image.remove();
+    box.append(image);
+  }
+  return box;
+}
+const change = (name, data) => act("/api/creator", { name, ...data });
+const watchButton = (name) =>
+  make("button", { textContent: "Watch", ariaLabel: `Watch ${name} live`, onclick: () => playLive(name) });
+const ago = (time) => {
+  const hours = (Date.now() / 1000 - time) / 3600;
+  if (hours < 1) return "under an hour ago";
+  if (hours < 24) return `${Math.floor(hours)} h ago`;
+  return new Date(time * 1000).toLocaleDateString([], { dateStyle: "medium" });
+};
+
+function creatorCard(creator) {
+  const { name, job } = creator;
+  const running = job?.active;
+  const status = running || job?.status === "Failed" ? job.status : creator.on ? "Starting" : "Off";
+  const kept = !running && creator.last ? `Last live: ${ago(creator.last[1])}` : "";
+  const extra = [creator.mode === "alert" ? "alert only" : "", creator.telegram && creator.mode !== "alert" ? "then Telegram" : ""].filter(Boolean);
+  const detail = (status === "Off" ? kept : job?.detail) || "";
+  const card = make("article", { className: `job ${KINDS[status] || "busy"}` },
+    face(name, creator.avatar),
+    make("h3", { title: name }, make("a", { href: `#${name}`, textContent: name })),
+    make("p", { className: "status", textContent: [status, ...extra].join(", ") }),
+    make("p", { className: "detail", textContent: detail, title: detail }));
+  const buttons = make("div", { className: "buttons" });
+  if (creator.live) buttons.append(watchButton(name));
+  buttons.append(make("button", {
+    className: "switch",
+    role: "switch",
+    ariaChecked: String(creator.on),
+    ariaLabel: `Watch for ${name}`,
+    title: creator.on ? "Turn off" : "Turn on",
+    onclick: () => change(name, { on: !creator.on }),
+  }));
+  card.append(make("div", { className: "bottom" }, make("time", { textContent: "" }), buttons));
+  return tint(card, name);
+}
+
+// Everything else that runs: room links, all I follow, uploads, clips, repairs.
 function jobCard(job) {
   const card = make("article", { className: `job ${KINDS[job.status] || "busy"}` },
     make("h3", { textContent: job.name, title: job.name }),
     make("p", { className: "status", textContent: job.status + (job.telegram && job.active ? ", then Telegram" : "") }),
-    make("time", { textContent: "" }),
     make("p", { className: "detail", textContent: job.detail, title: job.detail }));
+  const buttons = make("div", { className: "buttons" });
+  for (const name of job.watch) {
+    const button = watchButton(name);
+    if (job.watch.length > 1) button.textContent = `Watch ${name}`;
+    buttons.append(button);
+  }
   if (job.stoppable) {
-    card.append(make("button", {
+    buttons.append(make("button", {
       textContent: "Stop",
       ariaLabel: `Stop ${job.name}`,
       onclick: () => act("/api/stop", { id: job.id }),
     }));
   }
-  return tint(card, job.name.startsWith("Upload ") ? creator(job.name.slice(7)) : job.name);
+  card.append(make("div", { className: "bottom" }, make("time", { textContent: "" }), buttons));
+  return tint(card, job.owner || job.name);
 }
+
+function sending(video) {
+  if (video.uploading) return `Sending to Telegram ${video.uploading}`;
+  if (video.queue && video.error) return `Not sent yet. Next try ${clockTime(video.queue)}. ${video.error}`;
+  if (video.queue) return "Waiting to be sent to Telegram";
+  if (video.error) return `Not sent to Telegram. ${video.error}`;
+  return video.sent ? "On Telegram" : "";
+}
+const clockTime = (time) => new Date(time * 1000).toLocaleTimeString([], { timeStyle: "short" });
 
 function videoCard(video) {
   const path = encodeURIComponent(video.name);
-  const image = make("img", { src: `/thumb/${path}?${video.time}`, alt: "", loading: "lazy" });
-  image.onerror = () => image.remove();
+  const sound = video.name.endsWith(".mp3");
+  const thumb = make("button", { className: `thumb${sound ? " sound" : ""}`, ariaLabel: `Play ${video.name}`, onclick: () => play(video) });
+  if (!sound) {
+    const image = make("img", { src: `/thumb/${path}?${video.time}`, alt: "", loading: "lazy" });
+    image.onerror = () => image.remove();
+    thumb.append(image);
+  }
+  if (video.duration) thumb.append(make("span", { className: "length", textContent: clock(video.duration) }));
+  const star = make("button", {
+    className: "star",
+    ariaPressed: String(Boolean(video.favourite)),
+    ariaLabel: `Favourite ${video.name}`,
+    title: video.favourite ? "Remove from favourites" : "Keep as favourite",
+    textContent: video.favourite ? "★" : "☆",
+    onclick: () => act("/api/favourite", { name: video.name, on: !video.favourite }),
+  });
+  const note = sending(video);
+  const actions = make("div", { className: "actions" }, make("a", { textContent: "Download", href: `/video/${path}`, download: video.name }));
+  if (!video.uploading && !(video.queue && !video.error)) {
+    actions.append(make("button", {
+      textContent: video.queue ? "Try now" : video.sent ? "Send again" : "Send to Telegram",
+      ariaLabel: `Send ${video.name} to Telegram`,
+      onclick: () => act("/api/upload", { name: video.name }),
+    }));
+  }
+  actions.append(make("button", {
+    textContent: "Delete",
+    ariaLabel: `Delete ${video.name}`,
+    onclick: () => confirm(`Delete ${video.name}? This cannot be undone.`) && act("/api/delete", { name: video.name }),
+  }));
   return tint(make("article", { className: "video" },
-    make("button", { className: "thumb", ariaLabel: `Play ${video.name}`, onclick: () => play(video.name) }, image),
-    make("h3", { title: video.name }, make("span", { textContent: video.name })),
+    thumb,
+    star,
+    make("h3", { title: video.name }, make("a", { href: `#${video.creator}`, textContent: video.name.replace(/\.mp4$/, "") })),
     make("p", { textContent: `${size(video.size)} · ${when(video.time)}` }),
-    make("div", { className: "actions" },
-      make("a", { textContent: "Download", href: `/video/${path}`, download: video.name }),
-      make("button", { textContent: "Send to Telegram", ariaLabel: `Send ${video.name} to Telegram`, onclick: () => act("/api/upload", { name: video.name }) }),
-      make("button", {
-        textContent: "Delete",
-        ariaLabel: `Delete ${video.name}`,
-        onclick: () => confirm(`Delete ${video.name}? This cannot be undone.`) && act("/api/delete", { name: video.name }),
-      }))), creator(video.name));
+    make("p", { className: `sending${video.error ? " problem" : ""}`, textContent: note, title: note, hidden: !note }),
+    actions), video.creator);
 }
 
 // Redraws only on change, so a refresh never steals focus from a button.
@@ -140,6 +223,157 @@ function addLog(lines) {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+// What the lists show, from the newest state and the chosen filter.
+let last = null;
+const RANK = { live: 0, problem: 1, busy: 1, waiting: 1, done: 1, off: 2 };
+function all() {
+  const creators = last.creators.map((creator) => ({ ...creator, live: last.recording.includes(creator.name) }));
+  const rank = ({ on, job }) => (job?.active ? RANK[KINDS[job.status]] ?? 1 : on ? 1 : 2);
+  const known = last.creators.map(({ name }) => name);
+  const jobs = last.jobs
+    .filter((job) => !(job.name.startsWith("Upload ") && job.active))
+    .map((job) => ({
+      ...job,
+      watch: job.stoppable ? last.recording.filter((name) => (job.creator ? job.creator === name : job.name === "People I follow" && !known.includes(name))) : [],
+      owner: job.creator || last.videos.find(({ name }) => job.name.includes(name.replace(/\.mp4$/, "")))?.creator,
+    }));
+  return [...creators.sort((a, b) => rank(a) - rank(b)), ...jobs];
+}
+function shownVideos() {
+  const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const order = {
+    new: (a, b) => b.time - a.time,
+    old: (a, b) => a.time - b.time,
+    size: (a, b) => b.size - a.size,
+    long: (a, b) => (b.duration || 0) - (a.duration || 0),
+    creator: (a, b) => a.creator.localeCompare(b.creator) || b.time - a.time,
+  }[$("#sort").value];
+  const uploading = Object.fromEntries(last.jobs.filter((job) => job.active && job.name.startsWith("Upload ")).map((job) => [job.name.slice(7), job.detail || "…"]));
+  return last.videos
+    .filter((video) => !page() || video.creator === page())
+    .filter((video) => !$("#only-favourites").checked || video.favourite)
+    .filter((video) => {
+      const text = `${video.name} ${video.creator} ${when(video.time)}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .sort(order)
+    .map((video) => ({ ...video, uploading: uploading[video.name] }));
+}
+function drawLists() {
+  draw("#jobs", all(), (item) => ("job" in item ? creatorCard(item) : jobCard(item)));
+  const videos = shownVideos();
+  draw("#videos", videos, videoCard);
+  const filtered = $("#search").value || $("#only-favourites").checked;
+  $("#no-videos").textContent = filtered ? "No video fits this search." : "Finished videos appear here.";
+  $("#filter").hidden = !last.videos.length;
+  drawCreator();
+}
+for (const id of ["#search", "#sort", "#only-favourites"]) $(id).oninput = () => last && drawLists();
+
+// The page of one creator, at #@name
+
+const page = () => {
+  const name = decodeURIComponent(location.hash.slice(1));
+  return name.startsWith("@") ? name : "";
+};
+let lives = [];
+let livesOf = "";
+async function loadLives() {
+  const name = page();
+  const found = await call(`/api/lives/${encodeURIComponent(name)}`).catch(() => []);
+  if (name === page()) [lives, livesOf] = [found, name];
+}
+async function showPage() {
+  const name = page();
+  for (const id of ["#start", "#watching", "#activity"]) $(id).hidden = Boolean(name);
+  $("#creator").hidden = !name;
+  $("#search").value = "";
+  $("#only-favourites").checked = false;
+  lives = [];
+  livesOf = "";
+  if (last) drawLists();
+  scrollTo(0, 0);
+  if (name) {
+    await loadLives();
+    if (last) drawLists();
+  }
+}
+window.onhashchange = showPage;
+
+// How many lives were on in each hour of the day, on this computer's clock.
+function byHour() {
+  const hours = Array(24).fill(0);
+  for (const [start, end] of lives) {
+    const seen = new Set();
+    for (let time = start; time < end; time += 1800) seen.add(new Date(time * 1000).getHours());
+    seen.add(new Date(end * 1000).getHours());
+    for (const hour of seen) hours[hour] += 1;
+  }
+  return hours;
+}
+const span = (from, length) => `${from}:00 to ${(from + length) % 24}:00`;
+// The three hours in which most lives start, if that is a habit at all.
+function habit() {
+  if (livesOf !== page()) return "";
+  if (lives.length < 3) return `${lives.length ? "Only " : ""}${lives.length || "No"} ${lives.length === 1 ? "live" : "lives"} seen so far. The usual time shows after 3.`;
+  const starts = Array(24).fill(0);
+  for (const [start] of lives) starts[new Date(start * 1000).getHours()] += 1;
+  const windows = starts.map((_, from) => [0, 1, 2].reduce((sum, add) => sum + starts[(from + add) % 24], 0));
+  const most = Math.max(...windows);
+  if (most < lives.length * 0.5) return `${lives.length} lives seen, at no regular time.`;
+  return `Mostly starts from ${span(windows.indexOf(most), 3)} (${most} of ${lives.length} lives).`;
+}
+function drawCreator() {
+  const name = page();
+  if (!name) return;
+  const creator = last.creators.find((one) => one.name === name);
+  const videos = last.videos.filter((video) => video.creator === name);
+  const job = creator?.job;
+  $("#creator-name").textContent = name;
+  $("#creator-status").textContent = !creator ? "Not in your list" : job?.active ? job.status : creator.on ? "Starting" : "Off";
+  tint($("#creator"), name);
+  draw("#creator-face", [[name, creator?.avatar]], ([who, version]) => face(who, version));
+  const controls = { saved: Boolean(creator), on: creator?.on, mode: creator?.mode, telegram: creator?.telegram, name, live: last.recording.includes(name) };
+  draw("#creator-controls", [controls], creatorControls);
+  const seconds = videos.reduce((sum, video) => sum + (video.duration || 0), 0);
+  const bytes = videos.reduce((sum, video) => sum + video.size, 0);
+  const newest = Math.max(creator?.last?.[1] || 0, lives.at(-1)?.[1] || 0);
+  const numbers = [["Videos", String(videos.length)], ["Recorded", seconds < 3600 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} hours`], ["Size", size(bytes)], ["Last live", newest ? when(newest) : "Not seen yet"]];
+  draw("#creator-numbers", numbers, ([term, value]) => make("div", {}, make("dt", { textContent: term }), make("dd", { textContent: value })));
+  const hours = byHour();
+  $("#hours-text").textContent = habit();
+  $("#hours").hidden = $("#hours-axis").hidden = !lives.length;
+  $("#hours").ariaLabel = `Lives by hour: ${hours.map((n, hour) => (n ? `${hour}:00, ${n}` : "")).filter(Boolean).join("; ")}`;
+  const most = Math.max(...hours, 1);
+  draw("#hours", hours.map((n, hour) => [n, hour, most]), ([n, hour]) => {
+    const bar = make("div", {}, make("i"));
+    bar.dataset.tip = `${span(hour, 1)}: ${n} ${n === 1 ? "live" : "lives"}`;
+    bar.firstChild.style.height = `${(n / most) * 100}%`;
+    return bar;
+  });
+}
+function creatorControls({ saved, on, mode, telegram: send, name, live }) {
+  const box = make("div", { className: "choices" });
+  if (live) box.append(Object.assign(watchButton(name), { textContent: "Watch live", className: "primary" }));
+  if (!saved) {
+    box.append(make("button", { textContent: "Add to my creators", className: "primary", onclick: () => change(name, { on: true }) }));
+    return box;
+  }
+  const choice = (value, text) => make("option", { value, textContent: text, selected: value === mode });
+  const select = make("select", { ariaLabel: "When they are live", onchange: (event) => change(name, { mode: event.target.value }) },
+    choice("automatic", "Record when live"), choice("alert", "Alert only"));
+  const check = make("input", { type: "checkbox", checked: send, onchange: async (event) => {
+    // Without a Telegram login it stays off.
+    if (!(await change(name, { telegram: event.target.checked }))) event.target.checked = send;
+  } });
+  box.append(
+    make("button", { textContent: on ? "Stop watching" : "Start watching", onclick: () => change(name, { on: !on }) }),
+    select,
+    make("label", { className: "check" }, check, "Send to Telegram"),
+    make("button", { textContent: "Remove", onclick: () => confirm(`Remove ${name} from your list? The videos stay.`) && change(name, { remove: true }) }));
+  return box;
+}
+
 async function refresh() {
   let state;
   try {
@@ -148,21 +382,25 @@ async function refresh() {
     $("#summary").textContent = "No connection to the recorder";
     return;
   }
-  draw("#jobs", state.jobs, jobCard);
-  draw("#videos", state.videos, videoCard);
+  last = state;
+  drawLists();
   addLog(state.log);
   telegram = state.telegram;
   botName = state.bot;
   showAlerts(state.alerts);
-  state.jobs.forEach((job, index) => {
-    $("time", $("#jobs").children[index]).textContent = job.since ? clock(state.now - job.since) : "";
+  all().forEach((job, index) => {
+    const since = (job.job || job).since;
+    $("time", $("#jobs").children[index]).textContent = since ? clock(state.now - since) : "";
   });
-  const amount = (kind) => state.jobs.filter((job) => KINDS[job.status] === kind).length;
-  $("#summary").textContent = `${amount("live")} recording, ${amount("waiting")} waiting`;
+  const statuses = [...state.creators.map(({ job }) => job), ...state.jobs].filter((job) => job?.active);
+  const amount = (kind) => statuses.filter((job) => KINDS[job.status] === kind).length;
+  $("#summary").textContent = `${amount("live")} live, ${amount("waiting")} waiting`;
   document.title = `${amount("live") ? "● " : ""}tiktokinberlin`;
   $("#free").textContent = state.free === null ? "" : `${size(state.free)} free`;
-  $("#stop-all").disabled = !state.jobs.some((job) => job.stoppable);
-  $("#clear").disabled = !state.jobs.some((job) => !job.active);
+  $("#low").hidden = !state.low;
+  $("#low").textContent = state.low ? `Only ${size(state.free)} left for recordings. Delete videos, or let Settings do it.` : "";
+  $("#stop-all").disabled = !state.creators.some(({ on }) => on) && !state.jobs.some((job) => job.stoppable);
+  $("#clear").hidden = !state.jobs.some((job) => !job.active);
 }
 
 // Start
@@ -170,6 +408,7 @@ async function refresh() {
 const HINTS = {
   automatic: "Waits for the live and records every one. Separate several names with spaces.",
   manual: "Records once if they are live at this moment.",
+  alert: "Tells you when they go live, without recording.",
   followers: "Uses the TikTok login in Settings.",
 };
 function showMode() {
@@ -191,16 +430,60 @@ $("#clear").onclick = () => act("/api/clear");
 
 // Player
 
-function play(name) {
-  $("#player p").textContent = name;
-  $("#player video").src = `/video/${encodeURIComponent(name)}`;
+let playing = null; // the video, or null for a live
+function showPlayer(title, source) {
+  $("#player menu p").textContent = title;
+  $("#cut").hidden = !playing;
+  $("#clip").hidden = true;
+  $("#player video").src = source;
   $("#player").showModal();
   $("#player video").play().catch(() => {});
 }
-$("#player button").onclick = () => $("#player").close();
+function play(video) {
+  playing = video;
+  showPlayer(video.name, `/video/${encodeURIComponent(video.name)}`);
+}
+function playLive(name) {
+  playing = null;
+  showPlayer(`${name}, live with some seconds of delay`, `/live/${encodeURIComponent(name)}`);
+}
+$("#player video").onerror = () => {
+  if ($("#player").open && !playing) $("#player menu p").textContent = "The live has ended, or this browser cannot play it. Chrome works best.";
+};
+$("#close-player").onclick = () => $("#player").close();
 $("#player").onclose = () => {
   $("#player video").removeAttribute("src");
   $("#player video").load();
+};
+
+// Clips
+
+const seconds = (text) => text.trim().split(":").reduce((sum, part) => sum * 60 + (part.trim() === "" ? NaN : Number(part)), 0);
+const exact = (time) => `${clock(time)}.${Math.floor((time % 1) * 10)}`;
+$("#cut").onclick = () => {
+  const { currentTime, duration } = $("#player video");
+  $("#clip-start").value = exact(currentTime);
+  $("#clip-end").value = exact(Math.min(currentTime + 30, duration || currentTime + 30));
+  $("#clip-error").textContent = "";
+  $("#clip").hidden = false;
+  $("#cut").hidden = true;
+  $("#player video").pause();
+};
+$("#set-start").onclick = () => ($("#clip-start").value = exact($("#player video").currentTime));
+$("#set-end").onclick = () => ($("#clip-end").value = exact($("#player video").currentTime));
+$("#clip").onsubmit = async (event) => {
+  event.preventDefault();
+  const [start, end] = [seconds($("#clip-start").value), seconds($("#clip-end").value)];
+  try {
+    if (Number.isNaN(start + end)) throw new Error("Write the times like 0:01:30.");
+    await call("/api/clip", { name: playing.name, start, end, sound: $("#clip-sound").checked, telegram: $("#clip-send").checked });
+  } catch (error) {
+    $("#clip-error").textContent = error.message;
+    return;
+  }
+  $("#player").close();
+  say("Cutting the clip. It appears under Recordings when it is ready.");
+  refresh();
 };
 
 // Settings
@@ -221,7 +504,7 @@ async function openSettings(login) {
     say(error.message);
     return;
   }
-  for (const input of form.querySelectorAll("input")) {
+  for (const input of form.querySelectorAll("input, select")) {
     if (secrets.includes(input.name)) {
       input.value = "";
       input.placeholder = values.saved[input.name] ? "Saved. Type to replace" : "Not set";
@@ -293,7 +576,7 @@ $("#telegram-connect").onclick = async () => {
 };
 function showBot() {
   $("#bot-state").textContent = botName
-    ? `Connected: @${botName}.`
+    ? `Connected: @${botName}. It writes when a creator goes live. Send it /watch name, /alert name, /stop name or /status.`
     : "In Telegram, open @BotFather, send /newbot and paste its token here. Then open your new bot and press Start.";
 }
 $("#bot-connect").onclick = async () => {
@@ -318,7 +601,7 @@ $("#telegram-input").onkeydown = (event) => {
 $("#cancel").onclick = () => $("#settings").close();
 function formData() {
   const data = {};
-  for (const { name, value } of form.querySelectorAll("input[name]")) {
+  for (const { name, value } of form.querySelectorAll("[name]")) {
     if (value || !secrets.includes(name)) data[name] = value;
   }
   return data;
@@ -426,6 +709,7 @@ async function startWorker() {
 
 startWorker();
 showMode();
+showPage();
 (async function loop() {
   await refresh();
   setTimeout(loop, document.hidden ? 5000 : 1000);

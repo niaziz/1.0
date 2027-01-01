@@ -25,13 +25,26 @@
       <legend class="hidden">When to record</legend>
       <label><input type="radio" name="mode" value="automatic" checked><span>When live</span></label>
       <label><input type="radio" name="mode" value="manual"><span>Right now</span></label>
+      <label><input type="radio" name="mode" value="alert"><span>Alert only</span></label>
       <label><input type="radio" name="mode" value="followers"><span>All I follow</span></label>
     </fieldset>
     <label class="check"><input type="checkbox" name="telegram">Send to Telegram</label>
     </div>
     <p id="hint"></p>
   </form>
+  <p id="low" role="status" hidden></p>
   <p id="message" role="alert" hidden></p>
+
+  <section id="creator" hidden>
+    <a href="#" id="back">All creators</a>
+    <div class="who"><span id="creator-face"></span><div><h2 id="creator-name"></h2><p id="creator-status"></p></div></div>
+    <div id="creator-controls" class="choices"></div>
+    <dl id="creator-numbers"></dl>
+    <h3 id="hours-title">When they go live</h3>
+    <p id="hours-text"></p>
+    <div id="hours" role="img"></div>
+    <p id="hours-axis" aria-hidden="true"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></p>
+  </section>
 
   <section id="watching">
     <div class="title">
@@ -40,13 +53,24 @@
       <button id="stop-all">Stop all</button>
     </div>
     <div id="jobs"></div>
-    <p class="empty">Nobody yet. Add a username to start.</p>
+    <p class="empty" id="nobody">Nobody yet. Add a username to start.</p>
   </section>
 
   <section id="recordings">
     <div class="title"><h2>Recordings</h2><p id="free"></p></div>
+    <div id="filter">
+      <input id="search" type="search" aria-label="Search videos" placeholder="Search name or date">
+      <select id="sort" aria-label="Sort videos">
+        <option value="new">Newest first</option>
+        <option value="old">Oldest first</option>
+        <option value="size">Largest first</option>
+        <option value="long">Longest first</option>
+        <option value="creator">By creator</option>
+      </select>
+      <label class="check"><input type="checkbox" id="only-favourites">Favourites</label>
+    </div>
     <div id="videos"></div>
-    <p class="empty">Finished videos appear here.</p>
+    <p class="empty" id="no-videos"></p>
   </section>
 
   <section id="activity">
@@ -63,9 +87,14 @@
     <label>Maximum length (minutes)<input name="max_minutes" inputmode="numeric" placeholder="Whole live"></label>
     <label>Bitrate<input name="bitrate" placeholder="Original, or e.g. 2M"></label>
     <label>Proxy<input name="proxy" placeholder="http://user:pass@host:port"></label>
+    <h3>Disk space</h3>
+    <label>Warn below (GB free)<input name="low_gb" inputmode="numeric" placeholder="Never"></label>
+    <label>Delete videos sent to Telegram<select name="clean_sent"><option value="">Never</option><option value="low">When space is low</option><option value="always">Right after sending</option></select></label>
+    <label>Delete all videos after (days)<input name="clean_days" inputmode="numeric" placeholder="Never"></label>
+    <p class="note">Deleted videos cannot be restored. The days also count for videos that were never sent. Favourites are always kept.</p>
     <h3>TikTok login</h3>
     <label>sessionid_ss cookie<input name="sessionid_ss" type="password" autocomplete="off"></label>
-    <h3>Telegram message when a creator goes live</h3>
+    <h3>Telegram bot: alerts and commands</h3>
     <p class="note" id="bot-state"></p>
     <label>Bot token<input id="bot-token" type="password" autocomplete="off"></label>
     <button type="button" id="bot-connect">Connect bot</button>
@@ -87,7 +116,17 @@
 
 <dialog id="player">
   <video controls playsinline></video>
-  <menu><p></p><button type="button">Close</button></menu>
+  <form id="clip" hidden>
+    <label>Start<input id="clip-start" autocomplete="off"></label>
+    <button type="button" id="set-start">Start here</button>
+    <label>End<input id="clip-end" autocomplete="off"></label>
+    <button type="button" id="set-end">End here</button>
+    <label class="check"><input type="checkbox" id="clip-sound">Sound only (MP3)</label>
+    <label class="check"><input type="checkbox" id="clip-send">Send to Telegram</label>
+    <button class="primary">Save clip</button>
+    <p id="clip-error" role="alert"></p>
+  </form>
+  <menu><p></p><button type="button" id="cut">Cut a clip</button><button type="button" id="close-player">Close</button></menu>
 </dialog>
 
 <script src="app.js"></script>

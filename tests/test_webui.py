@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gui_backend as backend  # noqa: E402
 import webui  # noqa: E402
+import webui_avatars  # noqa: E402
+import webui_library  # noqa: E402
 import webui_push  # noqa: E402
 
 
@@ -31,6 +33,9 @@ def server(tmp_path, monkeypatch):
         monkeypatch.setattr(backend, name, tmp_path / f"{name}.json")
     monkeypatch.setattr(webui, "WATCHING", tmp_path / "watching.json")
     monkeypatch.setattr(webui_push, "STORE", tmp_path / "push.json")
+    monkeypatch.setattr(webui_library, "STORE", tmp_path / "library.json")
+    monkeypatch.setattr(webui_avatars, "FOLDER", tmp_path / "avatars")
+    monkeypatch.setattr(webui.Avatars, "fetch_next", lambda *args: None)
     (tmp_path / "videos").mkdir()
     (tmp_path / "videos" / "a_01.mp4").write_bytes(b"0123456789")
     (tmp_path / "secret.mp4").write_bytes(b"secret")
@@ -112,13 +117,15 @@ def test_settings_never_show_the_logins(server):
 def test_watching_survives_a_restart_but_not_a_stop(server):
     assert server("/api/start", {"targets": "a b", "mode": "automatic"})[0] == 200
     server("/api/start", {"targets": "c", "mode": "manual"})
-    jobs = json.loads(server("/api/state")[1])["jobs"]
-    assert server("/api/stop", {"id": jobs[0]["id"]})[0] == 200
+    creators = json.loads(server("/api/state")[1])["creators"]
+    assert server("/api/stop", {"id": creators[0]["job"]["id"]})[0] == 200
     server.manager.shut_down()
 
     again = webui.Manager()
     again.resume()
     assert [job.label for job in again.jobs.values()] == ["@b"]
+    # Whoever was stopped stays in the list.
+    assert set(again.library.creators) == {"@a", "@b", "@c"}
     again.shut_down()
 
 
@@ -173,7 +180,7 @@ def test_telegram_login_steps(server, monkeypatch):
     assert step(password="p") == (200, "done")
     assert json.loads(server("/api/state")[1])["telegram"] == "sam"
     assert server("/api/start", start)[0] == 200
-    assert "-telegram" in next(iter(server.manager.jobs.values())).process.args
+    assert server.manager.library.creators["@a"]["telegram"]
     assert step(logout=True) == (200, "done")
     assert json.loads(server("/api/state")[1])["telegram"] == ""
 

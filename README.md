@@ -149,8 +149,9 @@ WEBUI_PASSWORD=choose-a-long-password
 WEBUI_BIND=0.0.0.0
 ```
 
-The connection is not encrypted, so keep it to your home network or a VPN. Set
-`TZ` (e.g. `Europe/Paris`) there too for local times in the log, and `PUID`/`PGID`
+The connection is not encrypted, so keep it to your home network or a VPN. Times
+in file names and the log are those of Berlin; set `TZ` (e.g. `Europe/Paris`)
+there for another place, and `PUID`/`PGID`
 if your Linux user is not 1000.
 
 **Notifications:** press **Notify me** and allow notifications. Chrome then tells
@@ -158,14 +159,29 @@ you when a creator you watch goes live, even with the page closed, as long as
 Chrome and the container are running. Browsers allow this only on this address, `localhost` or
 over HTTPS.
 
+**Creators:** everyone you add stays in the list, with a switch to turn them on and
+off. Click a name for their videos, usual hours and settings. **Alert only** tells
+you about a live without recording it.
+
+**Videos:** search, sort and star them, or open one and press **Cut a clip** to save a
+part of it, or just its sound as MP3. **Watch** on a creator plays the live while it
+is being recorded (in Chrome or Edge).
+
+**Disk space:** the page warns below 5 GB. In Settings you can also have videos
+deleted once they are on Telegram, or after some days. This is off at first, and
+favourites are always kept. Recordings that a crash or power cut left unfinished
+are repaired after the next start.
+
 **Telegram messages:** make a bot with [@BotFather](https://t.me/BotFather), press
 Start in its chat and paste its token in Settings. It writes to you when a creator
-goes live, on every device with Telegram.
+goes live, on every device with Telegram. Send it `/watch name`, `/alert name`,
+`/stop name` or `/status` to control the recorder from your phone.
 
 **Videos to Telegram:** open Settings, enter the API ID and hash from
 [my.telegram.org](https://my.telegram.org), press **Log in to Telegram** and enter
 the code that arrives in your Telegram app. Then tick **Send to Telegram** when you start, or
-send single videos from the list.
+send single videos from the list. Failed uploads are tried again, and videos above
+Telegram's limit (2 GB, or 4 GB with Premium) are sent in parts.
 
 Without Docker, `uv run --extra webui python webui.py` starts the same page.
 
