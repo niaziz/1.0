@@ -153,3 +153,17 @@ def test_browser_does_not_wait_for_a_video_without_end(monkeypatch):
         server.shutdown()
     assert page and "application/json" in page
     assert time.monotonic() - started < 15
+
+
+@pytest.mark.parametrize("answer", [{}, {"data": {"user": {"roomId": ""}}}])
+@pytest.mark.parametrize(
+    "plain, room",
+    [(page(uniqueId="creator", roomId="123"), "123"), (BLOCKED, None)],
+)
+def test_lookup_without_a_room_is_checked_on_the_page(monkeypatch, answer, plain, room):
+    api, opened = build(monkeypatch, plain, None)
+    page_get = api.http_client.get
+    signed = SimpleNamespace(text=json.dumps(answer), json=lambda: answer)
+    api.http_client.get = lambda url: signed if url == "signed" else page_get(url)
+    assert (api.get_room_id_from_user("creator") or None) == room
+    assert opened == []  # no browser every minute for those who are offline

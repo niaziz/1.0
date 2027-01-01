@@ -146,7 +146,8 @@ def test_paces(forecast):
     names = ["@a", "@b"]
     assert forecast.paces(names, 60, at(0, 20)) == {"@a": 20, "@b": 60}
     assert forecast.paces(names, 60, at(0, 20), careful=True)["@a"] == 60
-    assert forecast.paces(names, 60, at(0, 8))["@a"] == 120  # never live then
+    # Never slower than chosen, as anybody can go live at an unusual time.
+    assert forecast.paces(names, 60, at(0, 8))["@a"] == 60
     assert forecast.paces(names, 60, at(0, 18, 30))["@a"] == 60
     many = [f"@{n}" for n in range(9)]
     for name in many:

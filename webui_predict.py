@@ -200,21 +200,6 @@ class Forecast:
         ]
         return max((c for c in chances if c >= LIKELY), default=0)
 
-    def quiet(self, name, now):
-        """Whether this creator was never live around this time of the day."""
-        lives = [
-            live
-            for live in self.library.lives.get(name, [])
-            if live[0] > now - DAYS * 24 * HOUR
-        ]
-        if len(lives) < 10:
-            return False
-        day = 24 * HOUR
-        return not any(
-            (now - live[0] + 2 * HOUR) % day <= live[1] - live[0] + 4 * HOUR
-            for live in lives
-        )
-
     def paces(self, names, normal, now, careful=False):
         """Seconds between two checks for each of them. `careful`: TikTok refuses
         requests at the moment, so none are checked faster."""
@@ -222,11 +207,7 @@ class Forecast:
         fast = sorted(filter(likely.get, names), key=likely.get, reverse=True)
         fast = [] if careful else fast[:MOST_FAST]
         return {
-            name: min(FAST_SECONDS, normal)
-            if name in fast
-            else normal * 2
-            if not likely[name] and self.quiet(name, now)
-            else normal
+            name: min(FAST_SECONDS, normal) if name in fast else normal
             for name in names
         }
 

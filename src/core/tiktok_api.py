@@ -291,10 +291,15 @@ class TikTokAPI:
             if page_user is None:
                 raise
             room_id = page_user["roomId"] or None
+        else:
+            # An answer without a room can also be an error of the lookup, so
+            # nobody counts as offline before their live page says so too.
+            if not room_id and (found := self._get_user_from_live_page(user, False)):
+                room_id = found["roomId"] or None
         self._room_users[room_id] = user
         return room_id
 
-    def _live_pages(self, user: str):
+    def _live_pages(self, user: str, with_browser: bool = True):
         """Yield the live page's HTML: from a plain request, then a real browser."""
         url = f"{self.BASE_URL}/@{user}/live"
 
@@ -305,7 +310,7 @@ class TikTokAPI:
             logger.info("Opening the live page in a browser...")
             return load_page(url, self._proxy)
 
-        for load in (plain_request, browser):
+        for load in (plain_request, browser) if with_browser else (plain_request,):
             try:
                 content = load()
             except Exception as error:
@@ -314,10 +319,12 @@ class TikTokAPI:
             if content:
                 yield content
 
-    def _get_user_from_live_page(self, user: str) -> dict | None:
+    def _get_user_from_live_page(
+        self, user: str, with_browser: bool = True
+    ) -> dict | None:
         """Read the user, with room ID and live status, from the live page."""
         logger.info("The lookup failed. Reading the live page instead...")
-        for content in self._live_pages(user):
+        for content in self._live_pages(user, with_browser):
             for data in _page_data(content):
                 if found := _find(data, _is_user, user):
                     self._last_page = (user, time.monotonic(), content)

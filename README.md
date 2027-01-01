@@ -166,7 +166,7 @@ you about a live without recording it.
 **Expected lives:** after 5 to 10 lives, the recorder knows a creator's habits and
 shows when the next live will probably start, and how often it was right. Around that
 time it looks every 20 seconds instead of every minute, so less of the beginning is
-lost. Where there was never a live, it looks half as often. 15 minutes before, it
+lost. 15 minutes before, it
 checks your TikTok login and the disk space, and warns you if something is wrong.
 
 **Keep a Mac awake:** nothing can record while the computer sleeps. This helper keeps
