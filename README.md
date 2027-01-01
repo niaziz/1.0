@@ -167,6 +167,11 @@ you about a live without recording it.
 part of it, or just its sound as MP3. **Watch** on a creator plays the live while it
 is being recorded (in Chrome or Edge).
 
+**Picture quality:** the recorder saves the creator's original stream unchanged, up to
+Full HD. TikTok often has that only in H.265, which phones, Macs and VLC play, but
+not every browser or older computer. Choose **Plays everywhere** in Settings (`-h264`
+on the command line) for H.264, mostly in 720p. Each video shows its picture size.
+
 **Disk space:** the page warns below 5 GB. In Settings you can also have videos
 deleted once they are on Telegram, or after some days. This is off at first, and
 favourites are always kept. Recordings that a crash or power cut left unfinished
@@ -203,6 +208,7 @@ uv run python src/main.py [options]
 | `-output <DIRECTORY>` | Directory where recordings will be saved. |
 | `-duration <SECONDS>` | Stop recording after this many seconds. |
 | `-proxy <URL>` | HTTP proxy to bypass regional restrictions. [Setup →](#proxy) |
+| `-h264` | Record in H.264, which plays everywhere, instead of the best picture. |
 | `-bitrate <BITRATE>` | Output bitrate for post-processing (e.g. `1M`, `1000k`). |
 | `-telegram` | Upload the recording to Telegram when done. Requires `telegram.json`. |
 | `-no-update-check` | Skip the automatic update check on startup. |

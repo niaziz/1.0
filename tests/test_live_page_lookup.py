@@ -27,6 +27,7 @@ def build(monkeypatch, plain, in_browser):
     api = tiktok_api.TikTokAPI.__new__(tiktok_api.TikTokAPI)
     api.BASE_URL, api._proxy = "https://www.tiktok.com", "http://p:1"
     api._room_users, api.WEBCAST_URL = {}, "webcast"
+    api.prefer_h264, api.stream_details = False, {}
     monkeypatch.setattr(api, "_tikrec_get_room_id_signed_url", lambda u: "signed")
     replies = {"signed": BLOCKED, "https://www.tiktok.com/@creator/live": plain}
     api.http_client = SimpleNamespace(
@@ -89,3 +90,13 @@ def test_blocked_stream_lookup_reads_the_page(monkeypatch):
     )
     api, _ = build(monkeypatch, BLOCKED, nested)
     assert api.get_live_urls("123", "creator") == ["https://x.com/s_sd.flv?a=1&b=2"]
+
+
+def test_stream_urls_of_a_page_are_ranked(monkeypatch):
+    names = ("s_sd", "s_hd", "s", "s_uhd")
+    links = " ".join(f'"https://x.com/{name}.flv?a=1"' for name in names)
+    sound = '"https://x.com/s.flv?a=1&only_audio=1"'
+    api, _ = build(monkeypatch, links + sound, None)
+    assert api.get_live_urls("123", "creator") == [
+        f"https://x.com/{name}.flv?a=1" for name in ("s", "s_uhd", "s_hd", "s_sd")
+    ]

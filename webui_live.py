@@ -10,7 +10,7 @@ from threading import Thread
 from control import ROOT
 
 sys.path.append(str(ROOT / "src"))
-from utils.mp4_dimensions import enhanced_hevc_tag  # noqa: E402
+from utils.mp4_dimensions import FLV_HEVC, enhanced_hevc_tag  # noqa: E402
 
 TAG_HEADER = 11
 TS_PACKET = 188
@@ -151,6 +151,10 @@ def play(path, going, write):
     """Sends an MP4 that any Chromium can play while it is being made."""
     command = ["ffmpeg", "-v", "error", "-i", "pipe:0"]
     command += ["-c", "copy", "-f", "mp4"]
+    if not path.name.endswith(".ts"):
+        setup = _setups(path).get("video setup", bytes(TAG_HEADER + 1))
+        if setup[TAG_HEADER] & 15 == FLV_HEVC:
+            command += ["-tag:v", "hvc1"]  # the only name that Apple knows
     command += ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
     process = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0

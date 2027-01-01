@@ -16,6 +16,7 @@ class RecorderConfig:
     duration: int | None = None
     use_telegram: bool = False
     bitrate: str | None = None
+    prefer_h264: bool = False
     ffmpeg_path: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None

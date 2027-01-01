@@ -192,7 +192,7 @@ function videoCard(video) {
     thumb,
     star,
     make("h3", { title: video.name }, make("a", { href: `#${video.creator}`, textContent: video.name.replace(/\.mp4$/, "") })),
-    make("p", { textContent: `${size(video.size)} · ${when(video.time)}` }),
+    make("p", { textContent: [video.height ? `${video.width}×${video.height}` : "", size(video.size), when(video.time)].filter(Boolean).join(" · ") }),
     make("p", { className: `sending${video.error ? " problem" : ""}`, textContent: note, title: note, hidden: !note }),
     actions), video.creator);
 }

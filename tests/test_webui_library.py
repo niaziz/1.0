@@ -215,7 +215,7 @@ def test_clip_and_sound(server, tmp_path):  # noqa: F811
     names = {"b_01 clip 1.mp4", "b_01 clip 2.mp3"}
     wait_for(lambda: names <= {video["name"] for video in state(server)["videos"]})
     for name in names:
-        assert webui.duration(folder / name) == pytest.approx(1.5, abs=0.15)
+        assert webui.measure(folder / name)["duration"] == pytest.approx(1.5, abs=0.15)
     assert not list(folder.glob("*.cutting"))
 
 
@@ -336,3 +336,74 @@ TikTokAPI.is_room_alive = lambda *a: True
         job.process.kill()
     assert job.status == "Stopped"
     assert list(tmp_path.iterdir()) == []
+
+
+def as_tiktok_sends_it(flv):
+    """H.265 under codec id 12, made from the newer FLV that FFmpeg writes."""
+    result, at = bytearray(flv[:13]), 13
+    while at < len(flv):
+        size = int.from_bytes(flv[at + 1 : at + 4], "big")
+        header, body = flv[at : at + 11], flv[at + 11 : at + 11 + size]
+        at += size + 15
+        if header[0] == 9:
+            kind = body[0] & 15
+            if kind not in (0, 1, 3):  # the end of the sequence, metadata
+                continue
+            rest = b"\0\0\0" + body[5:] if kind != 1 else body[5:]
+            body = bytes([body[0] & 0x70 | 12, min(kind, 1)]) + rest
+        size = len(body).to_bytes(3, "big")
+        result += header[:1] + size + header[4:] + body
+        result += (len(body) + 11).to_bytes(4, "big")
+    return bytes(result)
+
+
+@needs_ffmpeg
+def test_full_hd_h265_is_kept_as_it_is(tmp_path, monkeypatch):
+    """From the stream to the MP4, through the real recorder."""
+    from test_tiktok_recorder import FakeRecordingTikTokAPI
+
+    from core.tiktok_recorder import TikTokRecorder, reads_h265
+    from utils.enums import Mode
+    from utils.recorder_config import RecorderConfig
+
+    if not reads_h265():
+        pytest.skip("needs FFmpeg 6.1")
+    flv = tmp_path / "x.flv"
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi"]
+    command += ["-i", "testsrc=s=1080x1920:r=10:d=3", "-f", "lavfi", "-i", "sine=d=3"]
+    command += ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+    command += ["-x265-params", "log-level=none:keyint=10", "-c:a", "aac", str(flv)]
+    if subprocess.run(command, capture_output=True).returncode:
+        pytest.skip("needs libx265")
+    data = as_tiktok_sends_it(flv.read_bytes())
+
+    class API(FakeRecordingTikTokAPI):
+        prefer_h264 = False
+
+        def download_flv_stream(self, url):
+            return iter([data[:100_000], data[100_000:]])
+
+    folder = tmp_path / "out"
+    config = RecorderConfig(mode=Mode.MANUAL, cookies={}, output=str(folder))
+    recorder = TikTokRecorder(config)
+    recorder.tiktok = API(["https://cdn/origin.flv"], [True, False])
+    recorder.start_recording("creator", "1")
+
+    (saved,) = folder.iterdir()
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0"]
+    command += ["-show_entries", "stream=codec_name,codec_tag_string,width,height"]
+    command += ["-of", "csv=p=0", str(saved)]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.stdout.strip() == "hevc,hvc1,1080,1920"
+    assert webui.measure(saved)["duration"] == pytest.approx(3, abs=0.2)
+
+    # And it can be watched while it is being recorded.
+    raw = tmp_path / "creator 2027-01-01 10-00_flv.mp4"
+    raw.write_bytes(data)
+    got = []
+    webui.webui_live.play(raw, lambda: False, got.append)
+    live = tmp_path / "live.mp4"
+    live.write_bytes(b"".join(got))
+    command[-1] = str(live)
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.stdout.strip() == "hevc,hvc1,1080,1920"

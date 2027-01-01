@@ -92,6 +92,14 @@ def parse_args():
     )
 
     parser.add_argument(
+        "-h264",
+        dest="prefer_h264",
+        action="store_true",
+        help="Record in H.264, which plays on every device. By default the best "
+        "picture is recorded, which TikTok often has only in H.265.",
+    )
+
+    parser.add_argument(
         "-bitrate",
         dest="bitrate",
         help="Specify the bitrate for the output file (e.g. 1000k, 1M). Default: None (keep original)",

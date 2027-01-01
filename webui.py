@@ -39,7 +39,7 @@ LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
 # Browsers send every name ending in .localhost to this computer.
 ADDRESS = "tiktokinberlin.localhost"
 SECRETS = ("sessionid_ss", "api_hash")
-EDITABLE = ("interval", "max_minutes", "proxy", "bitrate")
+EDITABLE = ("interval", "max_minutes", "proxy", "bitrate", "quality")
 RETRY_MINUTES = (1, 5, 15, 60)
 # What a killed upload or cut leaves behind.
 UNFINISHED = (".sending", ".cutting")
@@ -503,8 +503,8 @@ class Manager:
     def _measure_one(self):
         for path in self.files():
             with suppress(OSError):
-                if "duration" not in self.library.video(path):
-                    self.library.update(path, duration=duration(path))
+                if "height" not in self.library.video(path):
+                    self.library.update(path, **measure(path))
                     return
 
     def note(self, label, text):
@@ -600,7 +600,16 @@ class Manager:
             "time": info.st_mtime,
             **{
                 key: known.get(key)
-                for key in ("favourite", "duration", "sent", "queue", "error", "tries")
+                for key in (
+                    "favourite",
+                    "duration",
+                    "width",
+                    "height",
+                    "sent",
+                    "queue",
+                    "error",
+                    "tries",
+                )
             },
         }
 
@@ -690,17 +699,20 @@ def recording(path):
         return False
 
 
-def duration(path):
-    """Seconds, or 0 if FFmpeg cannot tell."""
-    command = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
-    command += ["-of", "csv=p=0", str(path)]
-    try:
+def measure(path):
+    """Length and picture size, with 0 for what FFmpeg cannot tell."""
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
+    command += ["-show_entries", "stream=width,height:format=duration", str(path)]
+    found = {"duration": 0, "width": 0, "height": 0}
+    with suppress(OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         result = subprocess.run(
             command, stdin=subprocess.DEVNULL, capture_output=True, timeout=20
         )
-        return float(result.stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return 0
+        data = json.loads(result.stdout)
+        found["duration"] = float(data["format"]["duration"])
+        for stream in data["streams"]:
+            found.update(width=stream["width"], height=stream["height"])
+    return found
 
 
 @lru_cache(maxsize=200)

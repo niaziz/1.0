@@ -16,23 +16,50 @@ from utils.custom_exceptions import (
 )
 
 
-# Best first; used when TikTok does not say how its qualities rank. "ao" is audio only.
-_QUALITY_ORDER = ("origin", "uhd_60", "uhd", "hd_60", "hd", "sd", "ld", "ao")
+# TikTok's own levels, for when it leaves them out. "origin" is what the creator sends.
+_LEVELS = {
+    "origin": 10,
+    "uhd_60": 6,
+    "uhd": 5,
+    "hd_60": 4,
+    "hd": 3,
+    "sd": 2,
+    "ld": 1,
+}
+_AUDIO_ONLY = "ao"
 
 
-def _default_rank(sdk_key):
-    if sdk_key in _QUALITY_ORDER:
-        return -_QUALITY_ORDER.index(sdk_key)
-    return -len(_QUALITY_ORDER)
+def _is_user(item, name):
+    return "roomId" in item and str(item.get("uniqueId")).lower() == name.lower()
 
 
-def _find_user(data, name):
-    """The object describing this user, from anywhere in a page's JSON."""
+def _is_live_room(item, name):
+    user = item.get("user")
+    return (
+        isinstance(item.get("liveRoom"), dict)
+        and isinstance(user, dict)
+        and str(user.get("uniqueId")).lower() == name.lower()
+    )
+
+
+def _page_data(content):
+    """The JSON blocks of a page."""
+    for script in re.findall(
+        r"<script[^>]*application/json[^>]*>(.*?)</script>", content, re.DOTALL
+    ):
+        try:
+            yield json.loads(script)
+        except ValueError:
+            continue
+
+
+def _find(data, wanted, name):
+    """The first object for which wanted(object, name), from anywhere in the JSON."""
     pending = [data]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
-            if "roomId" in item and str(item.get("uniqueId")).lower() == name.lower():
+            if wanted(item, name):
                 return item
             pending.extend(item.values())
         elif isinstance(item, list):
@@ -52,6 +79,9 @@ class TikTokAPI:
         self.TIKREC_API = "https://tikrec.com"
 
         self._proxy = proxy
+        # H.264 plays everywhere, but TikTok has its best pictures only in H.265.
+        self.prefer_h264 = False
+        self.stream_details = {}  # stream URL -> its quality in words
         self._room_users = {}  # room ID -> username, to find the live page again
         self.http_client = HttpClient(proxy, cookies).req
         self._http_client_stream = HttpClient(proxy, cookies).req_stream
@@ -286,16 +316,8 @@ class TikTokAPI:
         """Read the user, with room ID and live status, from the live page."""
         logger.info("The lookup failed. Reading the live page instead...")
         for content in self._live_pages(user):
-            for script in re.findall(
-                r"<script[^>]*application/json[^>]*>(.*?)</script>",
-                content,
-                re.DOTALL,
-            ):
-                try:
-                    found = _find_user(json.loads(script), user)
-                except ValueError:
-                    continue
-                if found:
+            for data in _page_data(content):
+                if found := _find(data, _is_user, user):
                     logger.info("Found the user on the live page.")
                     return found
         logger.warning("The live page did not show the user either.")
@@ -384,12 +406,22 @@ class TikTokAPI:
 
         return followers
 
-    def _get_stream_url_from_page(self, user: str) -> str | None:
+    def _page_streams(self, user: str) -> tuple[list, list[str]]:
         """
-        Fallback: take the stream URL directly from the live page.
-        Used when the webcast API refuses to answer.
+        What the live page offers: its stream data, or else any stream URLs.
+        The page has the original picture, which the webcast API leaves out.
         """
         for content in self._live_pages(user):
+            for data in _page_data(content):
+                if found := _find(data, _is_live_room, user):
+                    room = found["liveRoom"]
+                    streams = [
+                        (room.get(key) or {}).get("pull_data") or {}
+                        for key in ("hevcStreamData", "streamData")
+                    ]
+                    if any(stream.get("stream_data") for stream in streams):
+                        return streams, []
+
             # The page holds JSON, some of it inside JSON strings.
             content = re.sub(r"\\+u002F", "/", content, flags=re.IGNORECASE)
             content = re.sub(r"\\+u0026", "&", content)
@@ -400,12 +432,59 @@ class TikTokAPI:
                         rf"https?://[^\s\"'<>\\]+\.{kind}[^\s\"'<>\\]*", content
                     )
                 ]
-                if urls:
-                    # Prefer original (_or4) or SD quality
-                    best = [url for url in urls if "_or4" in url or "_sd" in url]
+                if urls := [url for url in urls if "only_audio=1" not in url]:
+                    # Names end in _hd, _sd and so on, or in nothing for the original.
+                    def level(url):
+                        name = urlparse(url).path.rpartition("/")[2]
+                        quality = re.search(r"_(or4|uhd|hd|sd|ld)", name)
+                        key = quality[1] if quality else "origin"
+                        return _LEVELS.get(key, _LEVELS["origin"])
+
                     logger.info("Found the stream on the live page.")
-                    return (best or urls)[0]
-        return None
+                    return [], sorted(urls, key=level, reverse=True)
+        return [], []
+
+    def _ranked_streams(self, all_pull_data: list[dict]) -> tuple[list[str], list[str]]:
+        """The URLs of all qualities, best first, and those with sound only."""
+        entries, audio = [], []
+        for pull_data in all_pull_data:
+            qualities = (pull_data.get("options") or {}).get("qualities") or []
+            levels = {q["sdk_key"]: q["level"] for q in qualities}
+            streams = json.loads(pull_data.get("stream_data") or "{}").get("data") or {}
+            for key, entry in streams.items():
+                main = (entry or {}).get("main") or {}
+                urls = [main.get("flv"), main.get("hls") or main.get("m3u8")]
+                if key == _AUDIO_ONLY:
+                    audio += urls
+                    continue
+                try:
+                    details = json.loads(main.get("sdk_params") or "{}")
+                except ValueError:
+                    details = {}
+                size = str(details.get("resolution") or "")
+                width, _, height = size.partition("x")
+                pixels = int(width) * int(height) if (width + height).isdigit() else 0
+                h264 = str(details.get("VCodec") or "h264").lower() == "h264"
+                level = levels.get(key, _LEVELS.get(key, 0))
+                rank = (level, pixels, h264)
+                if self.prefer_h264:
+                    rank = (h264, *rank)
+                entries.append((rank, urls))
+                words = [size, key, "H.264" if h264 else "H.265"]
+                if bitrate := details.get("vbitrate"):
+                    words.append(f"{bitrate / 1e6:.1f} Mbit/s")
+                for url in urls:
+                    self.stream_details.setdefault(url, ", ".join(filter(None, words)))
+        entries.sort(key=lambda entry: entry[0], reverse=True)
+        return [url for _, urls in entries for url in urls], audio
+
+    def _streams_from_page(self, user: str | None) -> list[str]:
+        """Every stream that the live page shows, best first."""
+        if not user:
+            return []
+        streams, urls = self._page_streams(user)
+        ranked, _ = self._ranked_streams(streams)
+        return list(dict.fromkeys(url for url in ranked + urls if url))
 
     def _add_live_url_candidate(self, candidates: list[str], url: str | None) -> None:
         if url and url not in candidates:
@@ -422,10 +501,9 @@ class TikTokAPI:
                 f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}"
             ).json()
         except ValueError:  # a block page instead of JSON
-            page_url = user and self._get_stream_url_from_page(user)
-            if not page_url:
-                raise
-            return [page_url]
+            if urls := self._streams_from_page(user):
+                return urls
+            raise
 
         if "This account is private" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
@@ -437,9 +515,8 @@ class TikTokAPI:
                 logger.info(
                     "API blocked by WAF (4003110). Trying fallback: extract stream URL from live page..."
                 )
-                fallback_url = self._get_stream_url_from_page(user)
-                if fallback_url:
-                    return [fallback_url]
+                if urls := self._streams_from_page(user):
+                    return urls
 
             raise UserLiveError(TikTokError.LIVE_RESTRICTION)
 
@@ -454,45 +531,21 @@ class TikTokAPI:
         # TikTok sends null for the parts a stream does not have.
         stream_url = room_data.get("stream_url") or {}
         pull_data = (stream_url.get("live_core_sdk_data") or {}).get("pull_data") or {}
-        sdk_data_str = pull_data.get("stream_data")
+        all_pull_data = [pull_data]
+        user = user or self._room_users.get(room_id)
+        offered = json.loads(pull_data.get("stream_data") or "{}").get("data") or {}
+        if user and "origin" not in offered and not self.prefer_h264:
+            logger.info("Looking for a better picture on the live page...")
+            all_pull_data += self._page_streams(user)[0]
+
         candidates = []
-        if not sdk_data_str:
-            logger.warning(
-                "No SDK stream data found. Falling back to legacy URLs. Consider contacting the developer to update the code."
-            )
-            flv_pull_url = stream_url.get("flv_pull_url") or {}
-            for key in ("FULL_HD1", "HD1", "SD2", "SD1"):
-                self._add_live_url_candidate(candidates, flv_pull_url.get(key))
-            self._add_live_url_candidate(candidates, stream_url.get("hls_pull_url"))
-            self._add_live_url_candidate(candidates, stream_url.get("rtmp_pull_url"))
-            return candidates
-
-        # Extract stream options
-        sdk_data = json.loads(sdk_data_str).get("data") or {}
-        qualities = (pull_data.get("options") or {}).get("qualities") or []
-        if not qualities:
-            logger.warning("No qualities found in the stream data. Guessing the order.")
-        level_map = {q["sdk_key"]: q["level"] for q in qualities}
-
-        ordered_sdk_keys = sorted(
-            sdk_data,
-            key=lambda key: (level_map.get(key, -1), _default_rank(key)),
-            reverse=True,
-        )
-        for sdk_key in ordered_sdk_keys:
-            entry = sdk_data[sdk_key]
-            stream_main = (entry or {}).get("main") or {}
-            self._add_live_url_candidate(candidates, stream_main.get("flv"))
-            self._add_live_url_candidate(
-                candidates, stream_main.get("hls") or stream_main.get("m3u8")
-            )
-
+        videos, audio = self._ranked_streams(all_pull_data)
         flv_pull_url = stream_url.get("flv_pull_url") or {}
-        for key in ("FULL_HD1", "HD1", "SD2", "SD1"):
-            self._add_live_url_candidate(candidates, flv_pull_url.get(key))
-        self._add_live_url_candidate(candidates, stream_url.get("hls_pull_url"))
-        self._add_live_url_candidate(candidates, stream_url.get("rtmp_pull_url"))
-
+        legacy = [
+            flv_pull_url.get(key) for key in ("FULL_HD1", "HD1", "SD2", "SD1")
+        ] + [stream_url.get("hls_pull_url"), stream_url.get("rtmp_pull_url")]
+        for url in (*videos, *legacy, *audio):
+            self._add_live_url_candidate(candidates, url)
         return candidates
 
     def get_live_url(self, room_id: str, user: str = None) -> str | None:

@@ -56,6 +56,9 @@ class FakeTikTokAPI:
 
 
 class FakeRecordingTikTokAPI:
+    prefer_h264 = True
+    stream_details = {}
+
     def __init__(self, live_urls, alive_results):
         self.live_urls = live_urls
         self.alive_results = iter(alive_results)

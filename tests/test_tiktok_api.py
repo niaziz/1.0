@@ -46,11 +46,14 @@ def build_api(*responses):
     api = TikTokAPI.__new__(TikTokAPI)
     api.WEBCAST_URL = "https://webcast.tiktok.com"
     api.http_client = FakeHttpClient(list(responses))
+    api.prefer_h264, api.stream_details, api._room_users = False, {}, {}
+    api._live_pages = lambda user: []
     return api
 
 
 def build_room_id_api(*responses):
     api = build_api(*responses)
+    del api._live_pages
     api._proxy, api._room_users = None, {}
     api.BASE_URL = "https://www.tiktok.com"
     api.TIKREC_API = "https://tikrec.com"
@@ -289,8 +292,8 @@ def test_get_live_url_candidates_returns_ordered_unique_streams():
     assert api.get_live_url_candidates("123", user="creator") == [
         "https://cdn/hd.flv",
         "https://cdn/ld.flv",
-        "https://cdn/audio.flv",
         "https://cdn/sd.flv",
+        "https://cdn/audio.flv",
     ]
 
 
@@ -324,7 +327,7 @@ def test_missing_qualities_keep_every_url_with_audio_last():
         }
     )
     assert urls == [
-        f"https://cdn/{name}.flv" for name in ("origin", "hd", "sd", "ao", "legacy")
+        f"https://cdn/{name}.flv" for name in ("origin", "hd", "sd", "legacy", "ao")
     ]
 
 
@@ -337,3 +340,58 @@ def test_url_without_www_is_requested_with_it(monkeypatch, prefix):
 
     assert result == ("creator", "123")
     assert api.http_client.urls == ["https://www.tiktok.com/@creator/live"]
+
+
+def _pull_data(**streams):
+    """stream name -> (codec, resolution)"""
+    data = {
+        key: {
+            "main": {
+                "flv": f"https://cdn/{codec}_{key}.flv",
+                "sdk_params": json.dumps({"VCodec": codec, "resolution": size}),
+            }
+        }
+        for key, (codec, size) in streams.items()
+    }
+    return {"pull_data": {"stream_data": json.dumps({"data": data})}}
+
+
+@pytest.mark.parametrize("api_answers", [True, False])
+def test_best_picture_comes_from_the_live_page(api_answers):
+    h264 = _pull_data(hd=("h264", "720x1280"), ao=("h264", ""))
+    room = {
+        "streamData": h264,
+        "hevcStreamData": _pull_data(
+            hd=("h265", "720x1280"),
+            origin=("h265", "1080x1920"),
+            uhd_60=("h265", "1080x1920"),
+        ),
+    }
+
+    def someone(name, room):
+        return {"liveRoomUserInfo": {"user": {"uniqueId": name}, "liveRoom": room}}
+
+    other = {"streamData": _pull_data(origin=("h264", "2160x3840"))}
+    page = json.dumps([someone("other", other), someone("Creator", room)])
+    answer = {"data": {"status": 2, "stream_url": {"live_core_sdk_data": h264}}}
+    blocked = {"status_code": 4003110}
+
+    def build():
+        api = build_api(answer if api_answers else blocked)
+        script = f'<script type="application/json">{page}</script>'
+        api._live_pages = lambda user: [script]
+        return api
+
+    api = build()
+    urls = api.get_live_urls("1", "creator")
+    assert urls[:4] == [
+        "https://cdn/h265_origin.flv",
+        "https://cdn/h265_uhd_60.flv",
+        "https://cdn/h264_hd.flv",
+        "https://cdn/h265_hd.flv",
+    ]
+    assert api.stream_details[urls[0]] == "1080x1920, origin, H.265"
+
+    api = build()
+    api.prefer_h264 = True
+    assert api.get_live_urls("1", "creator")[0] == "https://cdn/h264_hd.flv"

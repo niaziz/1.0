@@ -11,14 +11,14 @@ from requests.exceptions import InvalidSchema, InvalidURL, MissingSchema
 from core.tiktok_api import TikTokAPI
 from utils.logger_manager import logger
 from utils.recorder_config import RecorderConfig
-from utils.video_management import VideoManagement
+from utils.video_management import VideoManagement, reads_h265
 from utils.custom_exceptions import (
     LiveNotFound,
     UserLiveError,
     TikTokRecorderError,
     TikRecUnavailableError,
 )
-from utils.enums import Mode, Error, TimeOut, TikTokError
+from utils.enums import Mode, TimeOut, TikTokError
 from upload.telegram_bot import TelegramBotNotifier
 
 _NETWORK_ERRORS = (ConnectionError, RequestException, HTTPException)
@@ -91,6 +91,7 @@ def proxy_hint(proxy, error) -> None:
 class TikTokRecorder:
     def __init__(self, config: RecorderConfig):
         self.tiktok = TikTokAPI(proxy=config.proxy, cookies=config.cookies)
+        self.tiktok.prefer_h264 = config.prefer_h264
 
         self.url = config.url
         self.user = config.user
@@ -362,6 +363,12 @@ class TikTokRecorder:
         """
         Start recording live
         """
+        if not self.tiktok.prefer_h264 and not reads_h265(self.ffmpeg_path):
+            logger.warning(
+                "This FFmpeg cannot read H.265 recordings, so a lower quality may be "
+                "recorded. Install FFmpeg 6.1 or newer for the best picture."
+            )
+            self.tiktok.prefer_h264 = True
         live_urls = self.tiktok.get_live_url_candidates(room_id, user=user)
         if not live_urls:
             raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
@@ -390,6 +397,9 @@ class TikTokRecorder:
                     f"Started recording (stream {index}/{len(live_urls)}, "
                     f"{protocol.upper()})..."
                 )
+
+            if details := self.tiktok.stream_details.get(live_url):
+                logger.info(f"Quality: {details}")
 
             buffer_size = 512 * 1024  # 512 KB buffer
             buffer = bytearray()
@@ -506,13 +516,6 @@ class TikTokRecorder:
                                 break
                             closed_after = time.time() - connected_at
                             quick_closes = quick_closes + 1 if closed_after < 5 else 0
-
-                    except ConnectionError:
-                        if self.mode == Mode.AUTOMATIC:
-                            logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
-                            stop_recording = self._stopped_while_waiting(
-                                TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE
-                            )
 
                     except _BAD_URL_ERRORS as ex:
                         refusals += 1

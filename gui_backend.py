@@ -25,6 +25,7 @@ DEFAULTS = {
     "max_minutes": "",
     "proxy": "",
     "bitrate": "",
+    "quality": "best",
     "telegram": False,
 }
 
@@ -152,6 +153,10 @@ def build_args(settings):
         if not re.match(r"\w+://\S+$", proxy):
             raise ValueError("The proxy must look like http://user:pass@host:port.")
         args += ["-proxy", proxy]
+    if (quality := settings.get("quality", "best")) not in ("best", "h264"):
+        raise ValueError("Unknown quality.")
+    if quality == "h264":
+        args.append("-h264")
     if bitrate := settings["bitrate"].strip():
         if not re.fullmatch(r"[1-9][0-9]*[kKmM]", bitrate):
             raise ValueError("The bitrate must look like 1000k or 2M.")
@@ -311,6 +316,8 @@ class Recorder(Job):
             self.error = ""
             self._set("Recording", "")
             self.recording_since = self.recording_since or time.time()
+        elif message.startswith("Quality: "):
+            self.detail = message[len("Quality: ") :]
         elif message.startswith("Alert only"):
             self.error = ""
             self._set("Live now", "Alert only, not recording")

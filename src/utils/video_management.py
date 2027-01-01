@@ -3,6 +3,7 @@ import re
 import subprocess
 import time
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 from threading import Thread
 
@@ -27,6 +28,20 @@ _DAMAGE_WARNINGS = re.compile(
 _OUTPUT_TIME = re.compile(rb"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
 # How much shorter than the recorded media an output may be before it is suspect.
 _MAX_MISSING_SECONDS = 5
+
+
+@lru_cache
+def reads_h265(ffmpeg_path=None):
+    """Whether this FFmpeg reads H.265 from FLV, which came with version 6.1."""
+    try:
+        version = subprocess.run(
+            [ffmpeg_path or "ffmpeg", "-version"], capture_output=True, timeout=20
+        ).stdout.decode(errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    number = re.match(r"ffmpeg version n?(\d+)\.(\d+)", version)
+    # Builds without a number come from the newest code.
+    return not number or (int(number[1]), int(number[2])) >= (6, 1)
 
 
 class _PipeClosed(Exception):
