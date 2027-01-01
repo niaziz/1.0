@@ -30,6 +30,7 @@ async function act(path, data = {}) {
     say((await call(path, data)).message);
   } catch (error) {
     say(error.message);
+    if (error.message === "Log in to Telegram first.") await openSettings(true);
     return false;
   }
   await refresh();
@@ -211,7 +212,8 @@ function settingsError(text) {
   $("#settings-error").textContent = text;
   $("#settings-error").hidden = !text;
 }
-$("#open-settings").onclick = async () => {
+// With `login`, it opens at the next step that Telegram needs.
+async function openSettings(login) {
   let values;
   try {
     values = await call("/api/settings");
@@ -225,12 +227,18 @@ $("#open-settings").onclick = async () => {
       input.placeholder = values.saved[input.name] ? "Saved. Type to replace" : "Not set";
     } else if (input.name) input.value = values[input.name];
   }
-  telegramStep("");
   $("#bot-token").value = "";
   showBot();
   settingsError("");
+  telegramReady = Boolean(values.api_id && values.saved.api_hash);
+  telegramStep(login && telegramReady ? "phone" : "");
   $("#settings").showModal();
-};
+  if (login) {
+    $("#telegram-state").scrollIntoView({ block: "center" });
+    (telegramReady ? $("#telegram-input") : form.elements.api_id).focus();
+  }
+}
+$("#open-settings").onclick = () => openSettings(false);
 // The first step is hidden until Connect is pressed: phone, code, then password.
 const STEPS = {
   phone: "Phone, with + and country",
@@ -238,21 +246,26 @@ const STEPS = {
   password: "Two-step password",
 };
 let step = "";
+let telegramReady = false; // the API ID and hash are saved
 function telegramStep(next) {
   step = next;
   $("#telegram-step").hidden = !step;
   $("#telegram-step span").textContent = STEPS[step] || "";
   $("#telegram-input").value = "";
   $("#telegram-input").type = step === "password" ? "password" : "text";
-  $("#telegram-connect").textContent = step ? "Continue" : "Connect Telegram";
+  $("#telegram-connect").textContent = step ? "Continue" : "Log in to Telegram";
   $("#telegram-connect").hidden = Boolean(telegram);
   $("#telegram-off").hidden = !telegram;
   $("#telegram-state").textContent = telegram
     ? `Connected as ${telegram}.`
     : {
+        phone: "Last part: log in once with your phone number.",
         code: "Telegram sent a code to your Telegram app, not by SMS. Look for the chat named Telegram.",
         password: "Your account has a two-step password. Enter it here.",
-      }[step] || "Get the API ID and hash at my.telegram.org, under API development tools.";
+      }[step] ||
+      (telegramReady
+        ? "The API ID and hash are saved, but you are not logged in yet."
+        : "Get the API ID and hash at my.telegram.org, under API development tools.");
   if (step) $("#telegram-input").focus();
 }
 async function telegramCall(data) {
@@ -272,6 +285,7 @@ $("#telegram-connect").onclick = async () => {
   try {
     await call("/api/settings", formData());
     settingsError("");
+    telegramReady = true;
     telegramStep("phone");
   } catch (error) {
     settingsError(error.message);
@@ -311,6 +325,11 @@ function formData() {
 }
 form.onsubmit = async (event) => {
   event.preventDefault();
+  // Save in the middle of the login means "go on", and so does a new API hash.
+  if (step && $("#telegram-input").value) return $("#telegram-connect").click();
+  if (!telegram && !step && form.elements.api_id.value && form.elements.api_hash.value) {
+    return $("#telegram-connect").click();
+  }
   try {
     await call("/api/settings", formData());
   } catch (error) {

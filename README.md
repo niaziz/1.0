@@ -163,7 +163,7 @@ Start in its chat and paste its token in Settings. It writes to you when a creat
 goes live, on every device with Telegram.
 
 **Videos to Telegram:** open Settings, enter the API ID and hash from
-[my.telegram.org](https://my.telegram.org), press **Connect Telegram** and enter
+[my.telegram.org](https://my.telegram.org), press **Log in to Telegram** and enter
 the code that arrives in your Telegram app. Then tick **Send to Telegram** when you start, or
 send single videos from the list.
 

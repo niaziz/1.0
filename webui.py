@@ -69,7 +69,7 @@ class Manager:
         if mode not in ("automatic", "manual", "followers"):
             raise ValueError("Unknown mode.")
         if telegram and not self.telegram.account():
-            raise ValueError("Connect Telegram in Settings first.")
+            raise ValueError("Log in to Telegram first.")
         if mode == "followers":
             if not backend.read_json(backend.COOKIES).get("sessionid_ss"):
                 raise ValueError("Add your TikTok login in Settings first.")
@@ -149,7 +149,7 @@ class Manager:
 
     def upload(self, name):
         if not self.telegram.account():
-            raise ValueError("Connect Telegram in Settings first.")
+            raise ValueError("Log in to Telegram first.")
         path = self.video(name).resolve()
         with self.lock:
             if any(
