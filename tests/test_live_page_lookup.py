@@ -26,10 +26,16 @@ def build(monkeypatch, plain, in_browser):
     """An API whose lookup is blocked. Returns it and the pages the browser opened."""
     api = tiktok_api.TikTokAPI.__new__(tiktok_api.TikTokAPI)
     api.BASE_URL, api._proxy = "https://www.tiktok.com", "http://p:1"
+    api._room_users, api.WEBCAST_URL = {}, "webcast"
     monkeypatch.setattr(api, "_tikrec_get_room_id_signed_url", lambda u: "signed")
     replies = {"signed": BLOCKED, "https://www.tiktok.com/@creator/live": plain}
     api.http_client = SimpleNamespace(
         get=lambda url: SimpleNamespace(text=replies[url])
+    )
+    blocked = SimpleNamespace(text=BLOCKED, json=lambda: json.loads(BLOCKED))
+    plain_get = api.http_client.get
+    api.http_client.get = lambda url: (
+        blocked if url.startswith("webcast") else plain_get(url)
     )
     opened = []
     monkeypatch.setattr(
@@ -68,3 +74,18 @@ def test_browser_never_goes_around_a_proxy_with_a_password(monkeypatch):
         browser.subprocess, "run", lambda *a, **k: pytest.fail("browser started")
     )
     assert browser.load_page("https://x", "http://user:pass@host:1") is None
+
+
+@pytest.mark.parametrize(("status", "alive"), [(2, True), (4, False)])
+def test_blocked_live_check_reads_the_page(monkeypatch, status, alive):
+    html = page(uniqueId="creator", roomId="123", status=status)
+    api, _ = build(monkeypatch, BLOCKED, html)
+    assert api.is_room_alive(api.get_room_id_from_user("creator")) is alive
+
+
+def test_blocked_stream_lookup_reads_the_page(monkeypatch):
+    nested = (
+        r'{"a":"{\"flv\":\"https:\\u002F\\u002Fx.com\\u002Fs_sd.flv?a=1\\u0026b=2\"}"}'
+    )
+    api, _ = build(monkeypatch, BLOCKED, nested)
+    assert api.get_live_urls("123", "creator") == ["https://x.com/s_sd.flv?a=1&b=2"]

@@ -52,6 +52,7 @@ class TikTokAPI:
         self.TIKREC_API = "https://tikrec.com"
 
         self._proxy = proxy
+        self._room_users = {}  # room ID -> username, to find the live page again
         self.http_client = HttpClient(proxy, cookies).req
         self._http_client_stream = HttpClient(proxy, cookies).req_stream
 
@@ -77,6 +78,19 @@ class TikTokAPI:
         if not room_id:
             raise UserLiveError(TikTokError.USER_NOT_CURRENTLY_LIVE)
 
+        try:
+            return self._is_room_alive_in_api(room_id)
+        except ValueError:  # a block page instead of JSON
+            user = self._room_users.get(room_id)
+            page_user = user and self._get_user_from_live_page(user)
+            if not page_user:
+                raise
+            return (
+                str(page_user["roomId"]) == str(room_id)
+                and str(page_user.get("status")) in self.ACTIVE_ROOM_STATUSES
+            )
+
+    def _is_room_alive_in_api(self, room_id: str) -> bool:
         alive_data = self.http_client.get(
             f"{self.WEBCAST_URL}/webcast/room/check_alive/"
             f"?aid=1988&region=CH&room_ids={room_id}&user_is_login=true"
@@ -239,15 +253,17 @@ class TikTokAPI:
         When the API lookup is refused, read it from the live page instead.
         """
         try:
-            return self._get_room_id_from_api(user)
-        except (UserLiveError, TikRecUnavailableError):
+            room_id = self._get_room_id_from_api(user)
+        except (UserLiveError, TikRecUnavailableError, ValueError):
             page_user = self._get_user_from_live_page(user)
             if page_user is None:
                 raise
-            return page_user["roomId"] or None
+            room_id = page_user["roomId"] or None
+        self._room_users[room_id] = user
+        return room_id
 
-    def _get_user_from_live_page(self, user: str) -> dict | None:
-        """Read the user from the live page: a plain request, then a real browser."""
+    def _live_pages(self, user: str):
+        """Yield the live page's HTML: from a plain request, then a real browser."""
         url = f"{self.BASE_URL}/@{user}/live"
 
         def plain_request():
@@ -257,16 +273,22 @@ class TikTokAPI:
             logger.info("Opening the live page in a browser...")
             return load_page(url, self._proxy)
 
-        logger.info("The lookup failed. Reading the live page instead...")
         for load in (plain_request, browser):
             try:
                 content = load()
             except Exception as error:
                 logger.warning(f"Could not read the live page: {error}")
                 continue
+            if content:
+                yield content
+
+    def _get_user_from_live_page(self, user: str) -> dict | None:
+        """Read the user, with room ID and live status, from the live page."""
+        logger.info("The lookup failed. Reading the live page instead...")
+        for content in self._live_pages(user):
             for script in re.findall(
                 r"<script[^>]*application/json[^>]*>(.*?)</script>",
-                content or "",
+                content,
                 re.DOTALL,
             ):
                 try:
@@ -364,32 +386,26 @@ class TikTokAPI:
 
     def _get_stream_url_from_page(self, user: str) -> str | None:
         """
-        Fallback: fetch the live page HTML and extract the stream URL directly.
-        Used when the webcast API returns status code 4003110 (WAF/access restriction).
+        Fallback: take the stream URL directly from the live page.
+        Used when the webcast API refuses to answer.
         """
-        try:
-            live_page_url = f"{self.BASE_URL}/@{user}/live"
-            response = self.http_client.get(live_page_url)
-            content = response.text
-
-            flv_matches = re.findall(r'https?://[^\s"\'<>]+\.flv[^\s"\'<>]*', content)
-            if flv_matches:
-                # Prefer original (_or4) or SD quality
-                for url in flv_matches:
-                    url = html.unescape(url.rstrip("\\"))
-                    if "_or4" in url or "_sd" in url:
-                        logger.info(f"Found stream URL from page: {url[:80]}...")
-                        return url
-                return html.unescape(flv_matches[0].rstrip("\\"))
-
-            hls_matches = re.findall(r'https?://[^\s"\'<>]+\.m3u8[^\s"\'<>]*', content)
-            if hls_matches:
-                return html.unescape(hls_matches[0].rstrip("\\"))
-
-            return None
-        except Exception as e:
-            logger.warning(f"Failed to extract stream URL from page: {e}")
-            return None
+        for content in self._live_pages(user):
+            # The page holds JSON, some of it inside JSON strings.
+            content = re.sub(r"\\+u002F", "/", content, flags=re.IGNORECASE)
+            content = re.sub(r"\\+u0026", "&", content)
+            for kind in ("flv", "m3u8"):
+                urls = [
+                    html.unescape(url)
+                    for url in re.findall(
+                        rf"https?://[^\s\"'<>\\]+\.{kind}[^\s\"'<>\\]*", content
+                    )
+                ]
+                if urls:
+                    # Prefer original (_or4) or SD quality
+                    best = [url for url in urls if "_or4" in url or "_sd" in url]
+                    logger.info("Found the stream on the live page.")
+                    return (best or urls)[0]
+        return None
 
     def _add_live_url_candidate(self, candidates: list[str], url: str | None) -> None:
         if url and url not in candidates:
@@ -401,9 +417,15 @@ class TikTokAPI:
         If the API returns status code 4003110 and a username is provided,
         falls back to scraping the live page directly.
         """
-        data = self.http_client.get(
-            f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}"
-        ).json()
+        try:
+            data = self.http_client.get(
+                f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}"
+            ).json()
+        except ValueError:  # a block page instead of JSON
+            page_url = user and self._get_stream_url_from_page(user)
+            if not page_url:
+                raise
+            return [page_url]
 
         if "This account is private" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)

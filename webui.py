@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from collections import deque
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +21,7 @@ from urllib.parse import unquote, urlparse
 
 import gui_backend as backend
 from control import ROOT, finished_videos
+import webui_bot as bot
 from webui_push import Push
 from webui_telegram import TelegramLogin
 
@@ -28,6 +30,8 @@ PAGES = ROOT / "webui"
 WATCHING = ROOT / "webui_watching.json"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
+# Browsers send every name ending in .localhost to this computer.
+ADDRESS = "tiktokinberlin.localhost"
 SECRETS = ("sessionid_ss", "api_hash")
 EDITABLE = ("interval", "max_minutes", "proxy", "bitrate")
 # A live that drops and comes back within this time is not news.
@@ -184,6 +188,11 @@ class Manager:
             alert = {"id": next(self.alert_ids), "name": name, "time": time.time()}
             self.alerts.append(alert)
         self.push.send()
+        if name:
+            text = f"🟢 {name} is live"
+            if re.fullmatch(r"@[\w.]+", name):
+                text += f"\nhttps://www.tiktok.com/{name}/live"
+            bot.send(text)
 
     def recent_alerts(self):
         """What a push is about: the last minute's news, or else the latest."""
@@ -224,6 +233,7 @@ class Manager:
             "log": log,
             "alerts": list(self.alerts),
             "telegram": self.telegram.account(),
+            "bot": bot.name(),
             "free": free,
         }
 
@@ -303,7 +313,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         # Without a password, only this computer may use it. Checking the name
         # also keeps other websites from reaching it through a DNS trick.
-        if urlparse(f"//{self.headers.get('Host', '')}").hostname in LOCAL_NAMES:
+        name = urlparse(f"//{self.headers.get('Host', '')}").hostname or ""
+        if name in LOCAL_NAMES or name.endswith(".localhost"):
             return True
         self._send(
             403,
@@ -405,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "That is no longer there."}, 404)
         except (ValueError, TypeError, AttributeError, OSError) as error:
             self._json({"error": str(error)}, 400)
+        except Exception as error:
+            # Show it on the page too: without an answer it would just do nothing.
+            traceback.print_exc()
+            self._json({"error": f"{type(error).__name__}: {error}"}, 500)
 
     def _act(self, path, data):
         manager = self.manager
@@ -432,6 +447,8 @@ class Handler(BaseHTTPRequestHandler):
             return manager.push.unsubscribe(data["endpoint"])
         if path == "/api/telegram":
             return manager.telegram.step(data)
+        if path == "/api/bot":
+            return bot.connect(data["token"])
         raise KeyError(path)
 
 
@@ -443,7 +460,7 @@ def main():
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     Thread(target=server.serve_forever, daemon=True).start()
-    print(f"Open http://localhost:{port}", flush=True)
+    print(f"Open http://{ADDRESS}:{port}", flush=True)
     manager.resume()
 
     stop = Event()

@@ -51,7 +51,7 @@ def build_api(*responses):
 
 def build_room_id_api(*responses):
     api = build_api(*responses)
-    api._proxy = None
+    api._proxy, api._room_users = None, {}
     api.BASE_URL = "https://www.tiktok.com"
     api.TIKREC_API = "https://tikrec.com"
     return api

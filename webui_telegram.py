@@ -1,6 +1,7 @@
 """Logs in to Telegram from the web page, one step per request."""
 
 import asyncio
+import re
 from threading import Lock, Thread
 
 import gui_backend as backend
@@ -40,6 +41,11 @@ class TelegramLogin:
                 return future.result()
             except TimeoutError:
                 raise ValueError("Telegram did not answer. Try again.") from None
+            except (ConnectionError, EOFError) as error:
+                raise ValueError(
+                    "Cannot reach Telegram. A firewall, VPN or your provider may "
+                    f"block it. ({type(error).__name__})"
+                ) from None
             except RPCError as error:
                 raise ValueError(str(error).split(" (caused by")[0]) from None
 
@@ -52,12 +58,13 @@ class TelegramLogin:
             await client.log_out()
             return await self._finish("")
         if "phone" in data:
+            self.phone = re.sub(r"[\s()/-]", "", str(data["phone"]))
+            self.phone = re.sub(r"^00", "+", self.phone)
+            if not re.fullmatch(r"\+\d{7,15}", self.phone):
+                raise ValueError("Write the phone number like +49 170 1234567.")
             await self._close()
             self.client = await self._connect(TelegramClient)
             if not await self.client.is_user_authorized():
-                self.phone = str(data["phone"]).strip()
-                if not self.phone.startswith("+"):
-                    raise ValueError("Start the phone number with + and the country.")
                 sent = await self.client.send_code_request(self.phone)
                 self.code_hash = sent.phone_code_hash
                 return "code"
@@ -67,7 +74,7 @@ class TelegramLogin:
             try:
                 await self.client.sign_in(
                     self.phone,
-                    str(data["code"]).strip(),
+                    re.sub(r"\D", "", str(data["code"])),
                     phone_code_hash=self.code_hash,
                 )
             except SessionPasswordNeededError:
@@ -80,7 +87,11 @@ class TelegramLogin:
     async def _connect(self, client_class):
         config = backend.read_json(backend.TELEGRAM)
         client = client_class(SESSION, int(config["api_id"]), config["api_hash"])
-        await client.connect()
+        try:
+            await client.connect()
+        except BaseException:
+            await client.disconnect()  # or the login file stays locked
+            raise
         return client
 
     async def _close(self):

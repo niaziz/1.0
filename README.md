@@ -134,7 +134,8 @@ With [Docker](https://docs.docker.com/get-docker/) installed, run in the repo fo
 docker compose up -d --build
 ```
 
-Then open <http://localhost:8080>. Videos are saved in the `recordings` folder.
+Then open <http://tiktokinberlin.localhost:8080>. (Chrome, Edge and Firefox
+know this address; elsewhere use <http://localhost:8080>.) Videos are saved in the `recordings` folder.
 Logins and settings stay in a Docker volume, and whoever was being watched is
 watched again after a restart. `docker compose stop` converts running recordings
 to MP4 first.
@@ -154,12 +155,16 @@ if your Linux user is not 1000.
 
 **Notifications:** press **Notify me** and allow notifications. Chrome then tells
 you when a creator you watch goes live, even with the page closed, as long as
-Chrome and the container are running. Browsers allow this only on `localhost` or
+Chrome and the container are running. Browsers allow this only on this address, `localhost` or
 over HTTPS.
 
-**Telegram:** open Settings, enter the API ID and hash from
+**Telegram messages:** make a bot with [@BotFather](https://t.me/BotFather), press
+Start in its chat and paste its token in Settings. It writes to you when a creator
+goes live, on every device with Telegram.
+
+**Videos to Telegram:** open Settings, enter the API ID and hash from
 [my.telegram.org](https://my.telegram.org), press **Connect Telegram** and enter
-the code Telegram sends you. Then tick **Send to Telegram** when you start, or
+the code that arrives in your Telegram app. Then tick **Send to Telegram** when you start, or
 send single videos from the list.
 
 Without Docker, `uv run --extra webui python webui.py` starts the same page.

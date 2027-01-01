@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir uv && \
 
 COPY src/ src/
 COPY webui/ webui/
-COPY control.py gui_backend.py webui.py webui_push.py webui_telegram.py docker/webui-entrypoint.sh ./
+COPY control.py gui_backend.py webui.py webui_bot.py webui_push.py webui_telegram.py docker/webui-entrypoint.sh ./
 
 # Logins and settings live in the /data volume, so a new image keeps them.
 RUN mkdir defaults && mv src/cookies.json src/telegram.json defaults/ && \

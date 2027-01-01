@@ -1,9 +1,12 @@
+import asyncio
 import http.client
 import json
 import sys
+import time
 from base64 import b64encode
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 
 import pytest
 
@@ -158,12 +161,12 @@ def test_telegram_login_steps(server, monkeypatch):
         status, body = server("/api/telegram", data)
         return status, next(iter(json.loads(body).values()))
 
-    assert step(phone="+49123")[0] == 400  # no API ID yet
+    assert step(phone="+491701234")[0] == 400  # no API ID yet
     server("/api/settings", {"api_id": "5", "api_hash": "h"})
     start = {"targets": "a", "mode": "automatic", "telegram": True}
     assert server("/api/start", start)[0] == 400
     assert step(phone="0123")[0] == 400
-    assert step(phone="+49123") == (200, "code")
+    assert step(phone="+491701234") == (200, "code")
     status, error = step(code="0")
     assert status == 400 and "invalid" in error and "caused by" not in error
     assert step(code="1") == (200, "password")
@@ -180,8 +183,57 @@ def test_going_live_alerts_once_per_live(server):
     manager = server.manager
     job = next(iter(manager.jobs.values()))
     for _ in range(2):  # the stream drops and comes back
-        job.handle_line("[*] 2026-01-01 10:00:00 - Started recording (stream 1/1)")
+        job.handle_line("[*] 2026-01-01 10:00:00 - @a is live.")
         job.handle_line("[*] 2026-01-01 10:00:00 - Recording finished: x")
         manager.collect_alerts()
     alerts = json.loads(server("/api/alerts")[1])
     assert [alert["name"] for alert in alerts] == ["@a"]
+
+
+def test_own_address_works_without_a_password(server):
+    assert server("/api/state", Host="tiktokinberlin.localhost:8080")[0] == 200
+    assert server("/api/state", Host="localhost.evil.example")[0] == 403
+
+
+def test_connection_errors_reach_the_page(server, monkeypatch):
+    class Client:
+        def __init__(self, *args):
+            pass
+
+        async def connect(self):
+            raise asyncio.IncompleteReadError(b"", 8)
+
+        async def disconnect(self):
+            pass
+
+    monkeypatch.setattr("telethon.TelegramClient", Client)
+    server("/api/settings", {"api_id": "5", "api_hash": "h"})
+    status, body = server("/api/telegram", {"phone": "0049 170 1234567"})
+    assert status == 400 and b"Cannot reach Telegram" in body
+
+
+def test_bot_writes_when_a_creator_goes_live(server, monkeypatch):
+    sent, updates = [], []
+
+    def post(url, json, timeout):
+        method = url.rpartition("/")[2]
+        if method == "sendMessage":
+            sent.append((json["chat_id"], json["text"]))
+        result = {"getMe": {"username": "my_bot"}, "getUpdates": updates}
+        answer = {"ok": True, "result": result.get(method, {})}
+        return SimpleNamespace(json=lambda: answer)
+
+    monkeypatch.setattr(webui.bot.requests, "post", post)
+    assert server("/api/bot", {"token": "nope"})[0] == 400
+    status, body = server("/api/bot", {"token": "1:a"})
+    assert status == 400 and b"press Start" in body
+    updates.append({"message": {"chat": {"id": 7, "type": "private"}}})
+    assert server("/api/bot", {"token": "1:a"})[0] == 200
+    assert json.loads(server("/api/state")[1])["bot"] == "my_bot"
+    # Saving the other Telegram settings keeps the bot.
+    server("/api/settings", {"api_id": "5", "api_hash": "h"})
+    server.manager.alert("@a")
+    deadline = time.time() + 5
+    while len(sent) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert sent[1] == (7, "🟢 @a is live\nhttps://www.tiktok.com/@a/live")

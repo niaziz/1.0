@@ -15,7 +15,7 @@ async function call(path, data) {
     body: JSON.stringify(data),
   };
   const response = await fetch(path, options);
-  const body = await response.json();
+  const body = await response.json().catch(() => ({ error: `The recorder answered with error ${response.status}.` }));
   if (!response.ok) throw new Error(body.error);
   return body;
 }
@@ -122,6 +122,7 @@ function draw(selector, items, card) {
   $(selector).replaceChildren(...items.map(card));
 }
 
+let botName = "";
 let telegram = ""; // the connected account
 let lastLog = 0;
 function addLog(lines) {
@@ -150,13 +151,14 @@ async function refresh() {
   draw("#videos", state.videos, videoCard);
   addLog(state.log);
   telegram = state.telegram;
+  botName = state.bot;
   showAlerts(state.alerts);
   state.jobs.forEach((job, index) => {
     $("time", $("#jobs").children[index]).textContent = job.since ? clock(state.now - job.since) : "";
   });
   const amount = (kind) => state.jobs.filter((job) => KINDS[job.status] === kind).length;
   $("#summary").textContent = `${amount("live")} recording, ${amount("waiting")} waiting`;
-  document.title = `${amount("live") ? "● " : ""}TikTok Live Recorder`;
+  document.title = `${amount("live") ? "● " : ""}tiktokinberlin`;
   $("#free").textContent = state.free === null ? "" : `${size(state.free)} free`;
   $("#stop-all").disabled = !state.jobs.some((job) => job.stoppable);
   $("#clear").disabled = !state.jobs.some((job) => !job.active);
@@ -205,6 +207,7 @@ $("#player").onclose = () => {
 const form = $("#settings form");
 const secrets = ["sessionid_ss", "api_hash"];
 function settingsError(text) {
+  if (text) setTimeout(() => $("#settings-error").scrollIntoView({ block: "nearest" }));
   $("#settings-error").textContent = text;
   $("#settings-error").hidden = !text;
 }
@@ -223,6 +226,8 @@ $("#open-settings").onclick = async () => {
     } else if (input.name) input.value = values[input.name];
   }
   telegramStep("");
+  $("#bot-token").value = "";
+  showBot();
   settingsError("");
   $("#settings").showModal();
 };
@@ -244,7 +249,10 @@ function telegramStep(next) {
   $("#telegram-off").hidden = !telegram;
   $("#telegram-state").textContent = telegram
     ? `Connected as ${telegram}.`
-    : "Get the API ID and hash once at my.telegram.org, then connect.";
+    : {
+        code: "Telegram sent a code to your Telegram app, not by SMS. Look for the chat named Telegram.",
+        password: "Your account has a two-step password. Enter it here.",
+      }[step] || "Get the API ID and hash at my.telegram.org, under API development tools.";
   if (step) $("#telegram-input").focus();
 }
 async function telegramCall(data) {
@@ -268,6 +276,24 @@ $("#telegram-connect").onclick = async () => {
   } catch (error) {
     settingsError(error.message);
   }
+};
+function showBot() {
+  $("#bot-state").textContent = botName
+    ? `Connected: @${botName}.`
+    : "In Telegram, open @BotFather, send /newbot and paste its token here. Then open your new bot and press Start.";
+}
+$("#bot-connect").onclick = async () => {
+  $("#bot-connect").disabled = true;
+  try {
+    await call("/api/bot", { token: $("#bot-token").value });
+    await refresh();
+    settingsError("");
+    $("#bot-token").value = "";
+    showBot();
+  } catch (error) {
+    settingsError(error.message);
+  }
+  $("#bot-connect").disabled = false;
 };
 $("#telegram-off").onclick = () => telegramCall({ logout: true });
 $("#telegram-input").onkeydown = (event) => {
@@ -338,7 +364,7 @@ async function subscribe(quiet) {
 }
 $("#notify").onclick = async () => {
   if (!worker) {
-    say("Browsers allow notifications only on http://localhost or over HTTPS.");
+    say("Browsers allow notifications only on http://tiktokinberlin.localhost or over HTTPS.");
     return;
   }
   if (wanted()) {

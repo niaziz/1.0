@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TikTok Live Recorder</title>
+<title>tiktokinberlin</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232f5f5a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>Live Recorder</h1>
+  <h1>tiktokinberlin</h1>
   <p id="summary" role="status"></p>
   <button id="notify">Notify me</button>
   <button id="open-settings">Settings</button>
@@ -65,7 +65,11 @@
     <label>Proxy<input name="proxy" placeholder="http://user:pass@host:port"></label>
     <h3>TikTok login</h3>
     <label>sessionid_ss cookie<input name="sessionid_ss" type="password" autocomplete="off"></label>
-    <h3>Telegram</h3>
+    <h3>Telegram message when a creator goes live</h3>
+    <p class="note" id="bot-state"></p>
+    <label>Bot token<input id="bot-token" type="password" autocomplete="off"></label>
+    <button type="button" id="bot-connect">Connect bot</button>
+    <h3>Send videos to Telegram</h3>
     <label>API ID<input name="api_id" inputmode="numeric" placeholder="From my.telegram.org"></label>
     <label>API hash<input name="api_hash" type="password" autocomplete="off"></label>
     <label>Send to<input name="chat_id" placeholder="me"></label>

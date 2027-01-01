@@ -196,6 +196,7 @@ class TikTokRecorder:
         if not self.tiktok.is_room_alive(self.room_id):
             raise UserLiveError(f"@{self.user}: {TikTokError.USER_NOT_CURRENTLY_LIVE}")
 
+        logger.info(f"@{self.user} is live.")
         self.start_recording(self.user, self.room_id)
 
     def automatic_mode(self):

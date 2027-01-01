@@ -223,6 +223,7 @@ class Recorder(Job):
         # Followers mode records several lives at once: one status can't fit all.
         self._many = "followers" in args
         self.recording_since = None
+        self.online = False
         self.went_live = deque()  # names of creators whose live just started
         self._stop_dir = tempfile.TemporaryDirectory(prefix="tiktok-recorder-")
         self._stop_file = Path(self._stop_dir.name) / "stop"
@@ -241,17 +242,18 @@ class Recorder(Job):
     def handle_message(self, is_error, message):
         if is_error:
             self.error = message
+        if live := re.match(r"(@\S+) is live\.", message):
+            self.went_live.append(live[1])
+            self.online = True
         if self._many:
-            if live := re.match(r"(@\S+) is live\.", message):
-                self.went_live.append(live[1])
             self._set("Watching follows", message)
         elif "Retrying in" in message:
+            if self.online:
+                message = f"Online, but not recording. {message}"
             self._set("Retrying", message)
         elif message.startswith("Started recording"):
             self.error = ""
             self._set("Recording", "")
-            if not self.recording_since:
-                self.went_live.append(self.label)
             self.recording_since = self.recording_since or time.time()
         elif message.startswith("Recording finished"):
             self.error = ""
@@ -263,7 +265,8 @@ class Recorder(Job):
         elif message.startswith("Uploading video"):
             self._set("Uploading", "")
         elif message.startswith("Waiting "):
-            self._set("Waiting for live", "")
+            self.online = False
+            self._set("Waiting for live", f"Offline at {time.strftime('%H:%M')}")
         elif is_error:
             self.detail = message
 

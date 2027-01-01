@@ -16,6 +16,7 @@ def recorder(**fields):
     job.label, job.status, job.detail, job.error = "@a", "Starting", "", ""
     job.lines, job.stopping, job._many = backend.deque(), False, False
     job.recording_since, job.went_live = None, backend.deque()
+    job.online = False
     job.__dict__.update(fields)
     return job
 
