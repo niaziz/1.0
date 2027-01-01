@@ -18,6 +18,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Notifications of the web page while it is closed. Kept apart because Termux has
+# to compile it.
+webui = ["cryptography>=43"]
 dev = [
     "ruff>=0.12.0",
     "pre-commit>=4.3.0",

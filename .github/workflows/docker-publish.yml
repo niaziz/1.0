@@ -13,7 +13,8 @@ on:
       - 'docker/**'
       - 'docker-compose.yml'
       - 'webui/**'
-      - 'webui.py'
+      - 'webui*.py'
+      - 'uv.lock'
       - 'gui_backend.py'
       - 'control.py'
       - '.github/workflows/docker-publish.yml'
@@ -78,6 +79,7 @@ jobs:
         run: |
           curl -fsS http://localhost:8080/ | grep -q "Live Recorder"
           curl -fsS http://localhost:8080/api/state
+          curl -fsS http://localhost:8080/api/push | grep -q '"key": "B'
 
       - name: Test the browser the recorder falls back to
         run: |

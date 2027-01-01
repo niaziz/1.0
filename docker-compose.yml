@@ -1,6 +1,9 @@
 # docker compose up -d --build, then open http://localhost:8080
+name: tiktokinberlin
+
 services:
   recorder:
+    image: tiktokinberlin
     build:
       context: .
       dockerfile: Dockerfile.webui

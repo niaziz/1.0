@@ -4,19 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TikTok Live Recorder</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23e5243b'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="base.css">
-<link rel="stylesheet" href="a.css" id="design">
-<script>
-  // While choosing a design: ?design=a, b or c.
-  const picked = new URLSearchParams(location.search).get("design");
-  if (/^[abc]$/.test(picked)) document.getElementById("design").href = `${picked}.css`;
-</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232f5f5a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>Live Recorder</h1>
   <p id="summary" role="status"></p>
+  <button id="notify">Notify me</button>
   <button id="open-settings">Settings</button>
 </header>
 
@@ -24,13 +19,16 @@
   <form id="start">
     <label for="targets">TikTok username or link</label>
     <input id="targets" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username">
+    <button class="primary">Start</button>
+    <div class="choices">
     <fieldset>
       <legend class="hidden">When to record</legend>
       <label><input type="radio" name="mode" value="automatic" checked><span>When live</span></label>
       <label><input type="radio" name="mode" value="manual"><span>Right now</span></label>
       <label><input type="radio" name="mode" value="followers"><span>All I follow</span></label>
     </fieldset>
-    <button class="primary">Start</button>
+    <label class="check"><input type="checkbox" name="telegram">Send to Telegram</label>
+    </div>
     <p id="hint"></p>
   </form>
   <p id="message" role="alert" hidden></p>
@@ -71,7 +69,10 @@
     <label>API ID<input name="api_id" inputmode="numeric" placeholder="From my.telegram.org"></label>
     <label>API hash<input name="api_hash" type="password" autocomplete="off"></label>
     <label>Send to<input name="chat_id" placeholder="me"></label>
-    <label class="check"><input name="telegram" type="checkbox">Upload each new recording</label>
+    <p class="note" id="telegram-state"></p>
+    <div id="telegram-step" hidden><label><span></span><input id="telegram-input" autocomplete="off"></label></div>
+    <button type="button" id="telegram-connect">Connect Telegram</button>
+    <button type="button" id="telegram-off">Disconnect</button>
     <p id="settings-error" role="alert" hidden></p>
     <menu>
       <button type="button" id="cancel">Cancel</button>

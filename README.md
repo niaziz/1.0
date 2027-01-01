@@ -35,8 +35,8 @@ The TikTok Live Recorder is a tool designed to easily capture and save live stre
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-git clone https://github.com/niaziz/1.0
-cd 1.0
+git clone https://github.com/niaziz/1.0 tiktokinberlin
+cd tiktokinberlin
 uv venv
 uv sync
 uv run python src/main.py -h
@@ -49,8 +49,8 @@ uv run python src/main.py -h
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-git clone https://github.com/niaziz/1.0
-cd 1.0
+git clone https://github.com/niaziz/1.0 tiktokinberlin
+cd tiktokinberlin
 uv venv
 uv sync
 uv run python src/main.py -h
@@ -64,8 +64,8 @@ uv run python src/main.py -h
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 brew install ffmpeg
-git clone https://github.com/niaziz/1.0
-cd 1.0
+git clone https://github.com/niaziz/1.0 tiktokinberlin
+cd tiktokinberlin
 uv venv
 uv sync
 uv run python src/main.py -h
@@ -83,8 +83,8 @@ pkg update && pkg upgrade
 pkg install git ffmpeg uv tur-repo
 pkg uninstall python
 pkg install python3.11
-git clone https://github.com/niaziz/1.0
-cd 1.0
+git clone https://github.com/niaziz/1.0 tiktokinberlin
+cd tiktokinberlin
 uv venv
 uv sync
 uv run python src/main.py -h
@@ -152,14 +152,17 @@ The connection is not encrypted, so keep it to your home network or a VPN. Set
 `TZ` (e.g. `Europe/Paris`) there too for local times in the log, and `PUID`/`PGID`
 if your Linux user is not 1000.
 
-The first Telegram upload needs a login: with one video recorded, run this and
-type `upload`.
+**Notifications:** press **Notify me** and allow notifications. Chrome then tells
+you when a creator you watch goes live, even with the page closed, as long as
+Chrome and the container are running. Browsers allow this only on `localhost` or
+over HTTPS.
 
-```bash
-docker compose exec -it -u 1000 recorder python control.py
-```
+**Telegram:** open Settings, enter the API ID and hash from
+[my.telegram.org](https://my.telegram.org), press **Connect Telegram** and enter
+the code Telegram sends you. Then tick **Send to Telegram** when you start, or
+send single videos from the list.
 
-Without Docker, `uv run python webui.py` starts the same page.
+Without Docker, `uv run --extra webui python webui.py` starts the same page.
 
 ## Command-Line Usage
 

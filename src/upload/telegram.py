@@ -1,4 +1,5 @@
 import asyncio
+import re
 from pathlib import Path
 
 from telethon import TelegramClient
@@ -18,6 +19,9 @@ class Telegram:
         self.api_id = config["api_id"]
         self.api_hash = config["api_hash"]
         self.chat_id = config["chat_id"]
+        # Telethon takes a number in quotes for a phone number, not a chat ID.
+        if re.fullmatch(r"-?\d+", str(self.chat_id)):
+            self.chat_id = int(self.chat_id)
 
         self.client = TelegramClient(
             "tiktok_live_recorder_session",

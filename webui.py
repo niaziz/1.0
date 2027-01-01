@@ -20,6 +20,8 @@ from urllib.parse import unquote, urlparse
 
 import gui_backend as backend
 from control import ROOT, finished_videos
+from webui_push import Push
+from webui_telegram import TelegramLogin
 
 PAGES = ROOT / "webui"
 # Who was being watched, so a restarted server or container carries on.
@@ -27,7 +29,9 @@ WATCHING = ROOT / "webui_watching.json"
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 LOCAL_NAMES = {"localhost", "127.0.0.1", "::1"}
 SECRETS = ("sessionid_ss", "api_hash")
-EDITABLE = ("interval", "max_minutes", "proxy", "bitrate", "telegram")
+EDITABLE = ("interval", "max_minutes", "proxy", "bitrate")
+# A live that drops and comes back within this time is not news.
+SAME_LIVE_SECONDS = 15 * 60
 
 
 class Manager:
@@ -37,7 +41,13 @@ class Manager:
         self.lock = RLock()
         self.ids = count(1)
         self.jobs = {}
-        self.targets = {}  # job id -> [label, recorder arguments, mode]
+        # job id -> [label, recorder arguments, mode, send to Telegram]
+        self.targets = {}
+        self.push = Push()
+        self.telegram = TelegramLogin()
+        self.alerts = deque(maxlen=50)
+        self.alert_ids = count(1)
+        self.last_live = {}
         self.log = deque(maxlen=400)
         self.log_ids = count(1)
         self.closing = False
@@ -51,9 +61,11 @@ class Manager:
     def folder(self):
         return Path(self.settings()["output"]).expanduser()
 
-    def start(self, text, mode):
+    def start(self, text, mode, telegram=False):
         if mode not in ("automatic", "manual", "followers"):
             raise ValueError("Unknown mode.")
+        if telegram and not self.telegram.account():
+            raise ValueError("Connect Telegram in Settings first.")
         if mode == "followers":
             if not backend.read_json(backend.COOKIES).get("sessionid_ss"):
                 raise ValueError("Add your TikTok login in Settings first.")
@@ -67,14 +79,16 @@ class Manager:
             skipped = [label for label, _ in targets if label in busy]
             for label, target in targets:
                 if label not in busy:
-                    self._start(label, target, mode)
+                    self._start(label, target, mode, telegram)
             self._remember()
         return f"Already running: {', '.join(skipped)}" if skipped else ""
 
-    def _start(self, label, target, mode):
-        args = backend.build_args({**self.settings(), "mode": mode})
+    def _start(self, label, target, mode, telegram=False):
+        args = backend.build_args(
+            {**self.settings(), "mode": mode, "telegram": telegram}
+        )
         job = backend.Recorder(label, [*target, *args])
-        self.targets[self._add(job)] = [label, target, mode]
+        self.targets[self._add(job)] = [label, target, mode, telegram]
 
     def _add(self, job):
         if self.closing:
@@ -99,10 +113,10 @@ class Manager:
             backend.write_private_json(WATCHING, {"watching": watching})
 
     def resume(self):
-        for label, target, mode in backend.read_json(WATCHING).get("watching", []):
+        for label, *target in backend.read_json(WATCHING).get("watching", []):
             try:
                 with self.lock:
-                    self._start(label, target, mode)
+                    self._start(label, *target)
             except (ValueError, OSError) as error:
                 print(f"Could not resume {label}: {error}", flush=True)
 
@@ -130,8 +144,8 @@ class Manager:
         raise FileNotFoundError(name)
 
     def upload(self, name):
-        if not backend.telegram_ready():
-            raise ValueError("Fill in the Telegram API ID and hash in Settings first.")
+        if not self.telegram.account():
+            raise ValueError("Connect Telegram in Settings first.")
         path = self.video(name).resolve()
         with self.lock:
             if any(
@@ -149,6 +163,33 @@ class Manager:
                     self.log.append([next(self.log_ids), *line])
                     print(*line, sep="  ", flush=True)
 
+    def collect_alerts(self):
+        """Notify about creators who just went live."""
+        with self.lock:
+            for number, job in self.jobs.items():
+                lives = getattr(job, "went_live", ())
+                while lives:
+                    name = lives.popleft()
+                    last = self.last_live.get(name, 0)
+                    self.last_live[name] = time.time()
+                    # Whoever presses "right now" knows that the live is on.
+                    if (
+                        self.targets[number][2] != "manual"
+                        and time.time() - last > SAME_LIVE_SECONDS
+                    ):
+                        self.alert(name)
+
+    def alert(self, name):
+        with self.lock:
+            alert = {"id": next(self.alert_ids), "name": name, "time": time.time()}
+            self.alerts.append(alert)
+        self.push.send()
+
+    def recent_alerts(self):
+        """What a push is about: the last minute's news, or else the latest."""
+        alerts = list(self.alerts)
+        return [a for a in alerts if time.time() - a["time"] < 60] or alerts[-1:]
+
     def state(self):
         with self.lock:
             self.collect_log()
@@ -160,6 +201,7 @@ class Manager:
                     "detail": job.detail,
                     "since": getattr(job, "recording_since", None),
                     "active": job.active,
+                    "telegram": self.targets.get(number, [False])[-1],
                     "stoppable": isinstance(job, backend.Recorder)
                     and job.active
                     and not job.stopping,
@@ -180,6 +222,8 @@ class Manager:
             "jobs": jobs,
             "videos": videos,
             "log": log,
+            "alerts": list(self.alerts),
+            "telegram": self.telegram.account(),
             "free": free,
         }
 
@@ -208,11 +252,8 @@ class Manager:
             if isinstance(data.get(key), str)
         }
         with self.lock:
-            # Check everything but the Telegram login, which is being changed.
             backend.build_args({**settings, "telegram": False})
             backend.save_logins(logins)
-            if settings["telegram"]:
-                backend.build_args(settings)
             backend.write_private_json(backend.SETTINGS, settings)
 
     def shut_down(self):
@@ -298,6 +339,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.manager.state())
             elif path == "/api/settings":
                 self._json(self.manager.public_settings())
+            elif path == "/api/alerts":
+                self._json(self.manager.recent_alerts())
+            elif path == "/api/push":
+                self._json({"key": self.manager.push.public_key()})
             elif path.startswith("/thumb/"):
                 video = self.manager.video(path.removeprefix("/thumb/"))
                 image = thumbnail(video, video.stat().st_mtime)
@@ -364,7 +409,9 @@ class Handler(BaseHTTPRequestHandler):
     def _act(self, path, data):
         manager = self.manager
         if path == "/api/start":
-            return manager.start(str(data["targets"]), data["mode"])
+            return manager.start(
+                str(data["targets"]), data["mode"], data.get("telegram") is True
+            )
         if path == "/api/stop":
             return manager.stop(data["id"])
         if path == "/api/stop-all":
@@ -377,6 +424,14 @@ class Handler(BaseHTTPRequestHandler):
             return manager.video(data["name"]).unlink()
         if path == "/api/settings":
             return manager.save_settings(data)
+        if path == "/api/push":
+            manager.push.subscribe(data["endpoint"])
+            # A test, which proves that pushes arrive.
+            return None if data.get("quiet") else manager.alert("")
+        if path == "/api/push/off":
+            return manager.push.unsubscribe(data["endpoint"])
+        if path == "/api/telegram":
+            return manager.telegram.step(data)
         raise KeyError(path)
 
 
@@ -396,6 +451,7 @@ def main():
         signal.signal(getattr(signal, name), lambda *_: stop.set())
     while not stop.wait(0.5):
         manager.collect_log()
+        manager.collect_alerts()
     print("Stopping. Recordings are being converted...", flush=True)
     manager.shut_down()
 

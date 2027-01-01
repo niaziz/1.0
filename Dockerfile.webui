@@ -21,17 +21,17 @@ RUN mkdir -p /etc/chromium.d && \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN pip install --no-cache-dir uv && \
-    uv sync --frozen --no-dev --no-install-project --no-cache
+    uv sync --frozen --no-dev --extra webui --no-install-project --no-cache
 
 COPY src/ src/
 COPY webui/ webui/
-COPY control.py gui_backend.py webui.py docker/webui-entrypoint.sh ./
+COPY control.py gui_backend.py webui.py webui_push.py webui_telegram.py docker/webui-entrypoint.sh ./
 
 # Logins and settings live in the /data volume, so a new image keeps them.
 RUN mkdir defaults && mv src/cookies.json src/telegram.json defaults/ && \
     ln -s /data/cookies.json /data/telegram.json src/ && \
     ln -s /recordings recordings && \
-    ln -s /data/gui_settings.json /data/webui_watching.json \
+    ln -s /data/gui_settings.json /data/webui_watching.json /data/webui_push.json \
     /data/tiktok_live_recorder_session.session ./ && \
     chmod +x webui-entrypoint.sh
 

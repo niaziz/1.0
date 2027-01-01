@@ -60,11 +60,29 @@ const clock = (seconds) => {
 const when = (time) =>
   new Date(time * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
+// Each creator keeps one hue. Steps of the golden angle keep neighbours apart.
+const hues = JSON.parse(localStorage.getItem("hues") || "{}");
+function hue(name) {
+  if (!(name in hues)) {
+    hues[name] = Object.keys(hues).length;
+    localStorage.setItem("hues", JSON.stringify(hues));
+  }
+  return (200 + hues[name] * 137.5) % 360;
+}
+// Files are named creator_DAY.mp4, or creator_DAY_NUMBER.mp4 for later ones.
+function creator(file) {
+  const name = `@${file.replace(/_\d+\.mp4$/, "")}`;
+  return name in hues ? name : name.replace(/_\d+$/, "");
+}
+function tint(element, name) {
+  element.style.setProperty("--hue", hue(name));
+  return element;
+}
+
 function jobCard(job) {
   const card = make("article", { className: `job ${KINDS[job.status] || "busy"}` },
-    make("i", { ariaHidden: "true", textContent: job.name.replace(/^(Upload )?@?/, "")[0] }),
     make("h3", { textContent: job.name, title: job.name }),
-    make("p", { className: "status", textContent: job.status }),
+    make("p", { className: "status", textContent: job.status + (job.telegram && job.active ? ", then Telegram" : "") }),
     make("time", { textContent: "" }),
     make("p", { className: "detail", textContent: job.detail, title: job.detail }));
   if (job.stoppable) {
@@ -74,25 +92,25 @@ function jobCard(job) {
       onclick: () => act("/api/stop", { id: job.id }),
     }));
   }
-  return card;
+  return tint(card, job.name.startsWith("Upload ") ? creator(job.name.slice(7)) : job.name);
 }
 
 function videoCard(video) {
   const path = encodeURIComponent(video.name);
   const image = make("img", { src: `/thumb/${path}?${video.time}`, alt: "", loading: "lazy" });
   image.onerror = () => image.remove();
-  return make("article", { className: "video" },
+  return tint(make("article", { className: "video" },
     make("button", { className: "thumb", ariaLabel: `Play ${video.name}`, onclick: () => play(video.name) }, image),
-    make("h3", { textContent: video.name, title: video.name }),
+    make("h3", { title: video.name }, make("span", { textContent: video.name })),
     make("p", { textContent: `${size(video.size)} · ${when(video.time)}` }),
     make("div", { className: "actions" },
       make("a", { textContent: "Download", href: `/video/${path}`, download: video.name }),
-      make("button", { textContent: "Telegram", ariaLabel: `Upload ${video.name} to Telegram`, onclick: () => act("/api/upload", { name: video.name }) }),
+      make("button", { textContent: "Send to Telegram", ariaLabel: `Send ${video.name} to Telegram`, onclick: () => act("/api/upload", { name: video.name }) }),
       make("button", {
         textContent: "Delete",
         ariaLabel: `Delete ${video.name}`,
         onclick: () => confirm(`Delete ${video.name}? This cannot be undone.`) && act("/api/delete", { name: video.name }),
-      })));
+      }))), creator(video.name));
 }
 
 // Redraws only on change, so a refresh never steals focus from a button.
@@ -104,6 +122,7 @@ function draw(selector, items, card) {
   $(selector).replaceChildren(...items.map(card));
 }
 
+let telegram = ""; // the connected account
 let lastLog = 0;
 function addLog(lines) {
   const log = $("#log");
@@ -130,6 +149,8 @@ async function refresh() {
   draw("#jobs", state.jobs, jobCard);
   draw("#videos", state.videos, videoCard);
   addLog(state.log);
+  telegram = state.telegram;
+  showAlerts(state.alerts);
   state.jobs.forEach((job, index) => {
     $("time", $("#jobs").children[index]).textContent = job.since ? clock(state.now - job.since) : "";
   });
@@ -152,11 +173,14 @@ function showMode() {
   const { mode } = $("#start").elements;
   $("#hint").textContent = HINTS[mode.value];
   $("#targets").disabled = mode.value === "followers";
+  localStorage.setItem("send", $("#start").elements.telegram.checked ? "1" : "");
 }
+$("#start").elements.telegram.checked = localStorage.getItem("send") === "1";
 $("#start").onchange = showMode;
 $("#start").onsubmit = async (event) => {
   event.preventDefault();
-  const data = { targets: $("#targets").value, mode: event.target.elements.mode.value };
+  const { mode, telegram: send } = event.target.elements;
+  const data = { targets: $("#targets").value, mode: mode.value, telegram: send.checked };
   if (await act("/api/start", data)) $("#targets").value = "";
 };
 $("#stop-all").onclick = () => act("/api/stop-all");
@@ -196,22 +220,73 @@ $("#open-settings").onclick = async () => {
     if (secrets.includes(input.name)) {
       input.value = "";
       input.placeholder = values.saved[input.name] ? "Saved. Type to replace" : "Not set";
-    } else if (input.type === "checkbox") input.checked = values[input.name];
-    else input.value = values[input.name];
+    } else if (input.name) input.value = values[input.name];
   }
+  telegramStep("");
   settingsError("");
   $("#settings").showModal();
 };
+// The first step is hidden until Connect is pressed: phone, code, then password.
+const STEPS = {
+  phone: "Phone, with + and country",
+  code: "Code from Telegram",
+  password: "Two-step password",
+};
+let step = "";
+function telegramStep(next) {
+  step = next;
+  $("#telegram-step").hidden = !step;
+  $("#telegram-step span").textContent = STEPS[step] || "";
+  $("#telegram-input").value = "";
+  $("#telegram-input").type = step === "password" ? "password" : "text";
+  $("#telegram-connect").textContent = step ? "Continue" : "Connect Telegram";
+  $("#telegram-connect").hidden = Boolean(telegram);
+  $("#telegram-off").hidden = !telegram;
+  $("#telegram-state").textContent = telegram
+    ? `Connected as ${telegram}.`
+    : "Get the API ID and hash once at my.telegram.org, then connect.";
+  if (step) $("#telegram-input").focus();
+}
+async function telegramCall(data) {
+  settingsError("");
+  $("#telegram-connect").disabled = true;
+  try {
+    const next = (await call("/api/telegram", data)).message;
+    await refresh();
+    telegramStep(next === "done" ? "" : next);
+  } catch (error) {
+    settingsError(error.message);
+  }
+  $("#telegram-connect").disabled = false;
+}
+$("#telegram-connect").onclick = async () => {
+  if (step) return telegramCall({ [step]: $("#telegram-input").value });
+  try {
+    await call("/api/settings", formData());
+    settingsError("");
+    telegramStep("phone");
+  } catch (error) {
+    settingsError(error.message);
+  }
+};
+$("#telegram-off").onclick = () => telegramCall({ logout: true });
+$("#telegram-input").onkeydown = (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  $("#telegram-connect").click();
+};
 $("#cancel").onclick = () => $("#settings").close();
+function formData() {
+  const data = {};
+  for (const { name, value } of form.querySelectorAll("input[name]")) {
+    if (value || !secrets.includes(name)) data[name] = value;
+  }
+  return data;
+}
 form.onsubmit = async (event) => {
   event.preventDefault();
-  const data = {};
-  for (const input of form.querySelectorAll("input")) {
-    if (input.type === "checkbox") data[input.name] = input.checked;
-    else if (input.value || !secrets.includes(input.name)) data[input.name] = input.value;
-  }
   try {
-    await call("/api/settings", data);
+    await call("/api/settings", formData());
   } catch (error) {
     settingsError(error.message);
     return;
@@ -220,6 +295,91 @@ form.onsubmit = async (event) => {
   say("Settings saved. They apply to recordings you start now.");
 };
 
+// Notifications. The server wakes sw.js through the browser's push service, even
+// with this page closed. Without one, the open page shows them itself.
+
+let worker = null;
+let subscription = null;
+let lastAlert = null;
+const wanted = () => localStorage.getItem("notify") === "1" && Notification.permission === "granted";
+
+function showNotify() {
+  $("#notify").textContent = worker && wanted() ? "Alerts on" : "Notify me";
+}
+function showAlerts(alerts) {
+  const newest = alerts.at(-1)?.id ?? 0;
+  if (lastAlert !== null && worker && wanted() && !subscription) {
+    for (const alert of alerts) {
+      if (alert.id > lastAlert) worker.active?.postMessage(alert);
+    }
+  }
+  lastAlert = newest;
+}
+// Registers this browser with its push service and the server. Null if it can't.
+async function subscribe(quiet) {
+  const { key } = await call("/api/push");
+  if (!key || !worker.pushManager) return null;
+  const bytes = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const register = async () => {
+    const old = await worker.pushManager.getSubscription();
+    // The server's key is new when its data was deleted.
+    if (old && String(new Uint8Array(old.options.applicationServerKey)) !== String(bytes)) await old.unsubscribe();
+    return worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  };
+  // Chrome keeps trying for minutes when it cannot reach its push service.
+  const tooLong = new Promise((_, reject) => setTimeout(reject, 8000));
+  try {
+    const made = await Promise.race([register(), tooLong]);
+    await call("/api/push", { endpoint: made.endpoint, quiet });
+    return made;
+  } catch {
+    return null;
+  }
+}
+$("#notify").onclick = async () => {
+  if (!worker) {
+    say("Browsers allow notifications only on http://localhost or over HTTPS.");
+    return;
+  }
+  if (wanted()) {
+    localStorage.removeItem("notify");
+    if (subscription) {
+      await act("/api/push/off", { endpoint: subscription.endpoint });
+      await subscription.unsubscribe();
+      subscription = null;
+    }
+    showNotify();
+    return;
+  }
+  if ((await Notification.requestPermission()) !== "granted") {
+    say("Notifications are blocked. Allow them from the icon beside the page's address.");
+    return;
+  }
+  localStorage.setItem("notify", "1");
+  say("Turning notifications on...");
+  // The server answers with a test notification.
+  subscription = await subscribe(false);
+  if (subscription) {
+    say("Notifications are on, even when this page is closed.");
+  } else {
+    worker.active?.postMessage({ id: 0, name: "" });
+    say("Notifications are on while this page is open. The browser's push service, needed when it is closed, did not answer.");
+  }
+  showNotify();
+};
+async function startWorker() {
+  if (!("serviceWorker" in navigator && "Notification" in window)) return;
+  try {
+    await navigator.serviceWorker.register("/sw.js");
+    worker = await navigator.serviceWorker.ready;
+  } catch {
+    worker = null;
+  }
+  showNotify();
+  if (worker && wanted()) subscription = await subscribe(true).catch(() => null);
+}
+
+startWorker();
 showMode();
 (async function loop() {
   await refresh();

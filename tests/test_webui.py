@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gui_backend as backend  # noqa: E402
 import webui  # noqa: E402
+import webui_push  # noqa: E402
 
 
 @pytest.fixture
@@ -26,6 +27,7 @@ def server(tmp_path, monkeypatch):
     for name in ("SETTINGS", "COOKIES", "TELEGRAM"):
         monkeypatch.setattr(backend, name, tmp_path / f"{name}.json")
     monkeypatch.setattr(webui, "WATCHING", tmp_path / "watching.json")
+    monkeypatch.setattr(webui_push, "STORE", tmp_path / "push.json")
     (tmp_path / "videos").mkdir()
     (tmp_path / "videos" / "a_01.mp4").write_bytes(b"0123456789")
     (tmp_path / "secret.mp4").write_bytes(b"secret")
@@ -121,3 +123,65 @@ def test_bad_target_starts_nothing(server):
     status, body = server("/api/start", {"targets": "ok a/b", "mode": "manual"})
     assert status == 400 and "not a TikTok username" in json.loads(body)["error"]
     assert not server.manager.jobs
+
+
+def test_telegram_login_steps(server, monkeypatch):
+    from telethon import errors
+
+    class Client:
+        def __init__(self, session, api_id, api_hash):
+            assert (api_id, api_hash) == (5, "h")
+
+        async def connect(self):
+            pass
+
+        disconnect = log_out = connect
+
+        async def is_user_authorized(self):
+            return False
+
+        async def send_code_request(self, phone):
+            return type("Sent", (), {"phone_code_hash": "hash"})
+
+        async def sign_in(self, phone=None, code=None, password=None, **kwargs):
+            if code == "0":
+                raise errors.PhoneCodeInvalidError(None)
+            if code:
+                raise errors.SessionPasswordNeededError(None)
+
+        async def get_me(self):
+            return type("Me", (), {"username": "sam", "first_name": "Sam"})
+
+    monkeypatch.setattr("telethon.TelegramClient", Client)
+
+    def step(**data):
+        status, body = server("/api/telegram", data)
+        return status, next(iter(json.loads(body).values()))
+
+    assert step(phone="+49123")[0] == 400  # no API ID yet
+    server("/api/settings", {"api_id": "5", "api_hash": "h"})
+    start = {"targets": "a", "mode": "automatic", "telegram": True}
+    assert server("/api/start", start)[0] == 400
+    assert step(phone="0123")[0] == 400
+    assert step(phone="+49123") == (200, "code")
+    status, error = step(code="0")
+    assert status == 400 and "invalid" in error and "caused by" not in error
+    assert step(code="1") == (200, "password")
+    assert step(password="p") == (200, "done")
+    assert json.loads(server("/api/state")[1])["telegram"] == "sam"
+    assert server("/api/start", start)[0] == 200
+    assert "-telegram" in next(iter(server.manager.jobs.values())).process.args
+    assert step(logout=True) == (200, "done")
+    assert json.loads(server("/api/state")[1])["telegram"] == ""
+
+
+def test_going_live_alerts_once_per_live(server):
+    server("/api/start", {"targets": "a", "mode": "automatic"})
+    manager = server.manager
+    job = next(iter(manager.jobs.values()))
+    for _ in range(2):  # the stream drops and comes back
+        job.handle_line("[*] 2026-01-01 10:00:00 - Started recording (stream 1/1)")
+        job.handle_line("[*] 2026-01-01 10:00:00 - Recording finished: x")
+        manager.collect_alerts()
+    alerts = json.loads(server("/api/alerts")[1])
+    assert [alert["name"] for alert in alerts] == ["@a"]

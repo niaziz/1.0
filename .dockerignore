@@ -12,3 +12,4 @@ tests
 docs
 gui_settings.json
 webui_watching.json
+webui_push.json
