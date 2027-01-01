@@ -44,6 +44,7 @@ const KINDS = {
   "Watching follows": "waiting",
   Starting: "waiting",
   Retrying: "problem",
+  "Login needed": "problem",
   Failed: "problem",
   Converting: "busy",
   Uploading: "busy",
@@ -112,6 +113,7 @@ function creatorCard(creator) {
     make("p", { className: "detail", textContent: detail, title: detail }));
   const buttons = make("div", { className: "buttons" });
   if (creator.live) buttons.append(watchButton(name));
+  if (status === "Login needed") buttons.append(make("button", { textContent: "Add login", onclick: () => openSettings(false, "sessionid_ss") }));
   buttons.append(make("button", {
     className: "switch",
     role: "switch",
@@ -496,7 +498,7 @@ function settingsError(text) {
   $("#settings-error").hidden = !text;
 }
 // With `login`, it opens at the next step that Telegram needs.
-async function openSettings(login) {
+async function openSettings(login, field) {
   let values;
   try {
     values = await call("/api/settings");
@@ -516,6 +518,10 @@ async function openSettings(login) {
   telegramReady = Boolean(values.api_id && values.saved.api_hash);
   telegramStep(login && telegramReady ? "phone" : "");
   $("#settings").showModal();
+  if (field) {
+    form.elements[field].scrollIntoView({ block: "center" });
+    form.elements[field].focus();
+  }
   if (login) {
     $("#telegram-state").scrollIntoView({ block: "center" });
     (telegramReady ? $("#telegram-input") : form.elements.api_id).focus();
@@ -613,14 +619,19 @@ form.onsubmit = async (event) => {
   if (!telegram && !step && form.elements.api_id.value && form.elements.api_hash.value) {
     return $("#telegram-connect").click();
   }
+  let message;
+  const save = $("#settings [value=save]");
+  save.disabled = true;
   try {
-    await call("/api/settings", formData());
+    ({ message } = await call("/api/settings", formData()));
   } catch (error) {
     settingsError(error.message);
     return;
+  } finally {
+    save.disabled = false;
   }
   $("#settings").close();
-  say("Settings saved. They apply to recordings you start now.");
+  say(message || "Settings saved. They apply to recordings you start now.");
 };
 
 // Notifications. The server wakes sw.js through the browser's push service, even

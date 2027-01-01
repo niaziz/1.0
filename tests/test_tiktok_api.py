@@ -48,6 +48,7 @@ def build_api(*responses):
     api.http_client = FakeHttpClient(list(responses))
     api.prefer_h264, api.stream_details, api._room_users = False, {}, {}
     api._live_pages = lambda user: []
+    api.logged_in = False
     return api
 
 
@@ -395,3 +396,11 @@ def test_best_picture_comes_from_the_live_page(api_answers):
     api = build()
     api.prefer_h264 = True
     assert api.get_live_urls("1", "creator")[0] == "https://cdn/h264_hd.flv"
+
+
+@pytest.mark.parametrize("logged_in, hint", [(False, "Add your"), (True, "expired")])
+def test_live_for_logged_in_people_says_what_to_do(logged_in, hint):
+    api = build_api({"status_code": 4003110})
+    api.logged_in = logged_in
+    with pytest.raises(UserLiveError, match=f"only to logged-in people.*{hint}"):
+        api.get_live_urls("1", "creator")

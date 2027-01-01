@@ -407,3 +407,48 @@ def test_full_hd_h265_is_kept_as_it_is(tmp_path, monkeypatch):
     command[-1] = str(live)
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.stdout.strip() == "hevc,hvc1,1080,1920"
+
+
+def test_tiktok_login_is_checked_in_its_data_centre(monkeypatch):
+    from webui_tiktok import check, clean
+
+    asked = []
+
+    class Client:
+        def __init__(self, proxy, cookies):
+            assert cookies["sessionid"] == cookies["sessionid_ss"] == "s" * 32
+            self.req, self.centre = self, cookies["tt-target-idc"]
+
+        def get(self, url, timeout):
+            asked.append(self.centre)
+            good = self.centre == good_centre
+            data = {"username": "sam"} if good else {"name": "session_expired"}
+            return SimpleNamespace(json=lambda: {"data": data})
+
+    monkeypatch.setattr("webui_tiktok.HttpClient", Client)
+    good_centre = "useast2a"
+    assert check("s" * 32) == ("sam", "useast2a")
+    assert asked[0].startswith("eu")
+    good_centre = None
+    assert check("s" * 32) == ("", None)
+    monkeypatch.setattr(Client, "get", lambda *args, **kwargs: {}["blocked"])
+    assert check("s" * 32) == (None, None)
+    assert clean(f" sessionid_ss={'a' * 32}; ") == "a" * 32
+    with pytest.raises(ValueError):
+        clean("sam@example.com")
+
+
+def test_new_login_reaches_whoever_is_waiting(server):  # noqa: F811
+    server("/api/start", {"targets": "a b", "mode": "automatic"})
+    manager = server.manager
+    first, second = manager.jobs.values()
+    refused = "TikTok shows this live only to logged-in people. Add your login"
+    wait_for(lambda: first.status == second.status == "Waiting for live")
+    first.handle_line(LINE + refused)
+    first.handle_line(LINE + "Waiting 1 minutes before recheck")
+    assert (first.status, first.detail) == ("Login needed", refused)
+    second.handle_line(LINE + "Started recording (stream 1/1, FLV)...")
+    status, _ = server("/api/settings", {"sessionid_ss": "a" * 32})
+    assert status == 200
+    assert first.stopping and not second.stopping
+    assert state(server)["creators"][0]["on"]

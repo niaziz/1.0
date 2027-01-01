@@ -87,9 +87,17 @@ class TikTokError(Enum):
     )
 
     LIVE_RESTRICTION = (
-        "Live is private, login required. "
-        "Please add your cookies to cookies.json"
+        "TikTok shows this live only to logged-in people. It may be for adults "
+        "only. Add your TikTok login (sessionid_ss) in Settings on the web page, "
+        "or in src/cookies.json: "
         "https://github.com/Michele0303/tiktok-live-recorder/blob/main/docs/GUIDE.md#how-to-set-cookies"
+    )
+
+    LIVE_RESTRICTION_LOGGED_IN = (
+        "TikTok shows this live only to logged-in people, and did not accept your "
+        "login for it. It may have expired, or the account may not see lives for "
+        "adults. Check that the live opens in your browser, then copy sessionid_ss "
+        "again."
     )
 
     USERNAME_ERROR = "Username / RoomID not found or the user has never been in live."

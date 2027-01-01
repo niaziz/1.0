@@ -25,6 +25,7 @@ import gui_backend as backend
 import webui_avatars as avatars
 import webui_bot as bot
 import webui_live
+import webui_tiktok
 from control import ROOT
 from webui_avatars import Avatars
 from webui_library import RAW_ENDS, Library, creator_of
@@ -671,13 +672,46 @@ class Manager:
             for key in ("api_id", "chat_id", *SECRETS)
             if isinstance(data.get(key), str)
         }
+        message = ""
+        backend.build_args({**settings, "telegram": False})
+        if "sessionid_ss" in logins:
+            logins["sessionid_ss"] = webui_tiktok.clean(logins["sessionid_ss"])
+        if session := logins.get("sessionid_ss"):
+            name, centre = webui_tiktok.check(session, settings["proxy"].strip())
+            if centre:
+                logins["tt-target-idc"] = centre
+                message = f"Logged in to TikTok as @{name}."
+            elif name is None:
+                message = "Saved. The TikTok login could not be checked now."
+            else:
+                message = (
+                    "Saved, but TikTok does not accept this login. Log in on "
+                    "tiktok.com again and copy sessionid_ss once more."
+                )
         with self.lock:
-            backend.build_args({**settings, "telegram": False})
             self.library.set_options(data)
             backend.save_logins(logins)
             backend.write_private_json(backend.SETTINGS, settings)
             self.library.save()
             self.next_housekeeping = 0
+            if "sessionid_ss" in logins:
+                self._use_new_login()
+        return message
+
+    def _use_new_login(self):
+        """Recorders read the login when they start. Leave running recordings."""
+        for number, job in list(self.jobs.items()):
+            name = job.label
+            if (
+                name in self.library.creators
+                and job.active
+                and not job.stopping
+                and job.status
+                in ("Starting", "Waiting for live", "Login needed", "Retrying")
+                and self.targets[number][2] != "manual"
+            ):
+                self.restarts.add(name)
+                self.stop(number)
 
     def shut_down(self):
         """Stop everything and wait until the videos are converted."""

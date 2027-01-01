@@ -415,7 +415,10 @@ class TikTokRecorder:
                 quick_closes = 0
                 # Times in a row the URL was refused.
                 refusals = 0
+                # Times in a row the URL's server could not be reached.
+                failures = 0
                 while not stop_recording:
+                    connecting = False
                     try:
                         # Followers mode sets this on Ctrl+C and joins the
                         # thread: check it here too, not only when a chunk
@@ -466,11 +469,12 @@ class TikTokRecorder:
                             # -duration counts from the first connection,
                             # not from the last reconnect.
                             start_time = connected_at
+                        connecting = True
                         stream = self._download_stream(live_url, protocol)
                         stream_ended = False
                         try:
                             for chunk in stream:
-                                refusals = 0
+                                refusals = failures = 0
                                 buffer.extend(chunk)
                                 bytes_written += len(chunk)
                                 if len(buffer) >= buffer_size:
@@ -531,6 +535,14 @@ class TikTokRecorder:
                         stop_recording = self._stopped_while_waiting(2)
 
                     except _TRANSIENT_ERRORS as ex:
+                        failures += connecting
+                        if (
+                            failures >= _MAX_REFUSALS
+                            and bytes_written < min_stream_bytes
+                            and index < len(live_urls)
+                        ):
+                            logger.error(f"Cannot reach this stream URL: {ex}")
+                            break
                         logger.warning(f"Network hiccup, retrying: {ex}")
                         stop_recording = self._stopped_while_waiting(2)
 

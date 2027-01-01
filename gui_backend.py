@@ -198,7 +198,7 @@ def save_logins(logins):
     if logins.get("api_id") and not logins["api_id"].isdecimal():
         raise ValueError("The Telegram API ID is a number.")
     for path, keys in (
-        (COOKIES, ("sessionid_ss",)),
+        (COOKIES, ("sessionid_ss", "tt-target-idc")),
         (TELEGRAM, ("api_id", "api_hash", "chat_id")),
     ):
         old = read_json(path)
@@ -271,6 +271,7 @@ _FINISHING = ("Converting", "Saved", "Uploading")
 
 class Recorder(Job):
     SCRIPT = LAUNCH
+    refused = ""  # why TikTok does not show the live
 
     def __init__(self, label, args):
         self.stopping = False
@@ -306,6 +307,10 @@ class Recorder(Job):
             self.saved.append((Path(message[len("Finished converting ") :]), True))
         elif damaged := re.match(r"Converted (.+\.mp4), but ", message):
             self.saved.append((Path(damaged[1]), False))
+        if message.startswith("TikTok shows this live only to logged-in"):
+            self.refused = message
+        elif message.startswith("Started recording"):
+            self.refused = ""
         if self._many:
             self._set("Watching follows", message)
         elif "Retrying in" in message:
@@ -332,7 +337,11 @@ class Recorder(Job):
             self._set("Uploading", "")
         elif message.startswith("Waiting "):
             self.online = False
-            self._set("Waiting for live", f"Offline at {time.strftime('%H:%M')}")
+            if self.refused:
+                self._set("Login needed", self.refused)
+                self.refused = ""
+            else:
+                self._set("Waiting for live", f"Offline at {time.strftime('%H:%M')}")
         elif is_error:
             self.detail = message
 

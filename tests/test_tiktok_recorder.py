@@ -962,3 +962,20 @@ def test_blank_telegram_config_does_not_stop_the_recorder(monkeypatch, tmp_path)
     monkeypatch.chdir(tmp_path)
 
     recorder.start_recording("creator", "123")
+
+
+def test_unreachable_server_makes_way_for_the_next_one(monkeypatch, tmp_path):
+    class API(FakeRecordingTikTokAPI):
+        def download_flv_stream(self, live_url):
+            self.flv_downloads.append(live_url)
+            if "dead" in live_url:
+                raise CurlConnectionError("curl: (7) refused")
+            return iter([b"x" * 8192])
+
+    urls = ["https://dead/live.flv", "https://cdn/live.flv"]
+    api = API(urls, [True] * 4 + [False])
+    recorder, converted = _manual_recorder(monkeypatch, tmp_path, api)
+    monkeypatch.setattr(tiktok_recorder.time, "sleep", lambda seconds: None)
+    recorder.start_recording("creator", "1")
+    assert api.flv_downloads == [urls[0]] * 3 + [urls[1]]
+    assert len(converted) == 1

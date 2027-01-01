@@ -79,6 +79,7 @@ class TikTokAPI:
         self.TIKREC_API = "https://tikrec.com"
 
         self._proxy = proxy
+        self.logged_in = bool(cookies and cookies.get("sessionid_ss"))
         # H.264 plays everywhere, but TikTok has its best pictures only in H.265.
         self.prefer_h264 = False
         self.stream_details = {}  # stream URL -> its quality in words
@@ -518,7 +519,11 @@ class TikTokAPI:
                 if urls := self._streams_from_page(user):
                     return urls
 
-            raise UserLiveError(TikTokError.LIVE_RESTRICTION)
+            raise UserLiveError(
+                TikTokError.LIVE_RESTRICTION_LOGGED_IN
+                if self.logged_in
+                else TikTokError.LIVE_RESTRICTION
+            )
 
         room_data = data.get("data") or {}
         room_status = room_data.get("status")

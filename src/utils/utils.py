@@ -11,6 +11,14 @@ def banner() -> None:
     print(Info.BANNER, flush=True)
 
 
+def login_cookies(cookies):
+    """TikTok reads a login from either of two cookies, which hold the same."""
+    cookies = {key: value for key, value in cookies.items() if value}
+    if "sessionid_ss" in cookies:
+        cookies.setdefault("sessionid", cookies["sessionid_ss"])
+    return cookies
+
+
 def read_cookies():
     """
     Loads the config file and returns it.
@@ -18,7 +26,7 @@ def read_cookies():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     config_path = os.path.join(script_dir, "..", "cookies.json")
     with open(config_path, "r") as f:
-        return json.load(f)
+        return login_cookies(json.load(f))
 
 
 def read_telegram_config():

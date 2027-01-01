@@ -35,6 +35,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(webui_push, "STORE", tmp_path / "push.json")
     monkeypatch.setattr(webui_library, "STORE", tmp_path / "library.json")
     monkeypatch.setattr(webui_avatars, "FOLDER", tmp_path / "avatars")
+    monkeypatch.setattr(webui.webui_tiktok, "check", lambda *args: (None, None))
     monkeypatch.setattr(webui.Avatars, "fetch_next", lambda *args: None)
     (tmp_path / "videos").mkdir()
     (tmp_path / "videos" / "a_01.mp4").write_bytes(b"0123456789")
@@ -101,7 +102,12 @@ def test_delete(server):
 
 
 def test_settings_never_show_the_logins(server):
-    data = {"interval": "3", "api_id": "1", "api_hash": "h4sh", "sessionid_ss": "c00"}
+    data = {
+        "interval": "3",
+        "api_id": "1",
+        "api_hash": "h4sh",
+        "sessionid_ss": "c00" * 9,
+    }
     assert server("/api/settings", data)[0] == 200
     body = server("/api/settings")[1]
     assert b"h4sh" not in body and b"c00" not in body
