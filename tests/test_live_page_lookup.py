@@ -1,6 +1,10 @@
 import json
+import os
 import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +31,7 @@ def build(monkeypatch, plain, in_browser):
     api = tiktok_api.TikTokAPI.__new__(tiktok_api.TikTokAPI)
     api.BASE_URL, api._proxy = "https://www.tiktok.com", "http://p:1"
     api._room_users, api.WEBCAST_URL = {}, "webcast"
+    api._last_page = (None, 0, "")
     api.prefer_h264, api.stream_details = False, {}
     monkeypatch.setattr(api, "_tikrec_get_room_id_signed_url", lambda u: "signed")
     replies = {"signed": BLOCKED, "https://www.tiktok.com/@creator/live": plain}
@@ -100,3 +105,51 @@ def test_stream_urls_of_a_page_are_ranked(monkeypatch):
     assert api.get_live_urls("123", "creator") == [
         f"https://x.com/{name}.flv?a=1" for name in ("s", "s_uhd", "s_hd", "s_sd")
     ]
+
+
+def test_browser_does_not_wait_for_a_video_without_end(monkeypatch):
+    """A page that checks its visitor first, then loads a live video."""
+    if not browser.find_browser():
+        pytest.skip("needs a browser")
+    done = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            port = self.server.server_address[1]
+            video = f"http://pull-x.localhost:{port}/video"
+            if self.path == "/live":
+                script = "setTimeout(() => location.replace('/real'), 1000)"
+                self.wfile.write(f"Please wait<script>{script}</script>".encode())
+            elif self.path == "/real":
+                script = f"fetch('{video}').then(r => r.text())"
+                data = '<script type="application/json">{}</script>'
+                self.wfile.write(f"{data}<script>{script}</script>".encode())
+            else:
+                done.wait(40)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    Thread(target=server.serve_forever, daemon=True).start()
+    if getattr(os, "geteuid", lambda: 1)() == 0:  # Chrome wants no root
+        popen = browser.subprocess.Popen
+        monkeypatch.setattr(
+            browser.subprocess,
+            "Popen",
+            lambda command, **kw: popen(
+                [*command[:1], "--no-sandbox", *command[1:]], **kw
+            ),
+        )
+    started = time.monotonic()
+    try:
+        page = browser.load_page(f"http://127.0.0.1:{server.server_address[1]}/live")
+    finally:
+        done.set()
+        server.shutdown()
+    assert page and "application/json" in page
+    assert time.monotonic() - started < 15

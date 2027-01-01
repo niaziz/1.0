@@ -403,6 +403,7 @@ class TikTokRecorder:
 
             buffer_size = 512 * 1024  # 512 KB buffer
             buffer = bytearray()
+            written_at = time.monotonic()
             bytes_written = 0
 
             logger.info("[PRESS CTRL + C ONCE TO STOP]")
@@ -477,9 +478,16 @@ class TikTokRecorder:
                                 refusals = failures = 0
                                 buffer.extend(chunk)
                                 bytes_written += len(chunk)
-                                if len(buffer) >= buffer_size:
+                                # At least every second, so that the live can be
+                                # watched and a crash loses little.
+                                if (
+                                    len(buffer) >= buffer_size
+                                    or time.monotonic() - written_at >= 1
+                                ):
                                     out_file.write(buffer)
+                                    out_file.flush()
                                     buffer.clear()
+                                    written_at = time.monotonic()
 
                                 now = time.time()
                                 # Log FLV stalls that recover on their own: they show

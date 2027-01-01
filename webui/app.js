@@ -89,6 +89,7 @@ function face(name, version) {
   }
   return box;
 }
+const avatarOf = (name) => last?.creators.find((one) => one.name === name)?.avatar;
 const change = (name, data) => act("/api/creator", { name, ...data });
 const watchButton = (name) =>
   make("button", { textContent: "Watch", ariaLabel: `Watch ${name} live`, onclick: () => playLive(name) });
@@ -429,64 +430,6 @@ $("#start").onsubmit = async (event) => {
 };
 $("#stop-all").onclick = () => act("/api/stop-all");
 $("#clear").onclick = () => act("/api/clear");
-
-// Player
-
-let playing = null; // the video, or null for a live
-function showPlayer(title, source) {
-  $("#player menu p").textContent = title;
-  $("#cut").hidden = !playing;
-  $("#clip").hidden = true;
-  $("#player video").src = source;
-  $("#player").showModal();
-  $("#player video").play().catch(() => {});
-}
-function play(video) {
-  playing = video;
-  showPlayer(video.name, `/video/${encodeURIComponent(video.name)}`);
-}
-function playLive(name) {
-  playing = null;
-  showPlayer(`${name}, live with some seconds of delay`, `/live/${encodeURIComponent(name)}`);
-}
-$("#player video").onerror = () => {
-  if ($("#player").open && !playing) $("#player menu p").textContent = "The live has ended, or this browser cannot play it. Chrome works best.";
-};
-$("#close-player").onclick = () => $("#player").close();
-$("#player").onclose = () => {
-  $("#player video").removeAttribute("src");
-  $("#player video").load();
-};
-
-// Clips
-
-const seconds = (text) => text.trim().split(":").reduce((sum, part) => sum * 60 + (part.trim() === "" ? NaN : Number(part)), 0);
-const exact = (time) => `${clock(time)}.${Math.floor((time % 1) * 10)}`;
-$("#cut").onclick = () => {
-  const { currentTime, duration } = $("#player video");
-  $("#clip-start").value = exact(currentTime);
-  $("#clip-end").value = exact(Math.min(currentTime + 30, duration || currentTime + 30));
-  $("#clip-error").textContent = "";
-  $("#clip").hidden = false;
-  $("#cut").hidden = true;
-  $("#player video").pause();
-};
-$("#set-start").onclick = () => ($("#clip-start").value = exact($("#player video").currentTime));
-$("#set-end").onclick = () => ($("#clip-end").value = exact($("#player video").currentTime));
-$("#clip").onsubmit = async (event) => {
-  event.preventDefault();
-  const [start, end] = [seconds($("#clip-start").value), seconds($("#clip-end").value)];
-  try {
-    if (Number.isNaN(start + end)) throw new Error("Write the times like 0:01:30.");
-    await call("/api/clip", { name: playing.name, start, end, sound: $("#clip-sound").checked, telegram: $("#clip-send").checked });
-  } catch (error) {
-    $("#clip-error").textContent = error.message;
-    return;
-  }
-  $("#player").close();
-  say("Cutting the clip. It appears under Recordings when it is ready.");
-  refresh();
-};
 
 // Settings
 

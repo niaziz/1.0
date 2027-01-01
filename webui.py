@@ -833,7 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                 image = avatars.path(path.removeprefix("/avatar/")).read_bytes()
                 self._send(200, image, avatars.kind(image))
             elif path.startswith("/live/"):
-                self._live(path.removeprefix("/live/"))
+                convert = urlparse(self.path).query == "h264"
+                self._live(path.removeprefix("/live/"), convert)
             elif path.startswith("/thumb/"):
                 video = self.manager.video(path.removeprefix("/thumb/"))
                 image = thumbnail(video, video.stat().st_mtime)
@@ -851,7 +852,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             self.close_connection = True  # the browser left, e.g. while seeking
 
-    def _live(self, creator):
+    def _live(self, creator, convert):
         path = self.manager.raw_files().get(creator)
         if path is None:
             raise FileNotFoundError(creator)
@@ -862,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        webui_live.play(path, lambda: recording(path), self.wfile.write)
+        webui_live.play(path, lambda: recording(path), self.wfile.write, convert)
 
     def _video(self, path):
         size = path.stat().st_size

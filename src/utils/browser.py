@@ -5,9 +5,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
 
+from utils.devtools import DevTools
 from utils.logger_manager import logger
 
 _COMMANDS = (
@@ -27,7 +30,7 @@ _WINDOWS_PATHS = (
     "BraveSoftware/Brave-Browser/Application/brave.exe",
     "Chromium/Application/chrome.exe",
 )
-_TIMEOUT_SECONDS = 60
+_TIMEOUT_SECONDS = 25
 
 # One profile per process: Chrome locks it, and its cookies spare later checks.
 _profile = None
@@ -78,9 +81,7 @@ def load_page(url: str, proxy: str | None = None) -> str | None:
         "--no-first-run",
         "--no-default-browser-check",
         f"--user-data-dir={_profile.name}",
-        # Time for TikTok's "Please wait" script to finish and reload the page.
-        "--virtual-time-budget=20000",
-        "--dump-dom",
+        "--remote-debugging-port=0",
     ]
     if proxy:
         if urlparse(proxy).username:
@@ -90,18 +91,49 @@ def load_page(url: str, proxy: str | None = None) -> str | None:
             return None
         command.append(f"--proxy-server={proxy}")
 
-    # A file, not a pipe: Chrome's helper processes can hold a pipe open.
-    output = Path(_profile.name) / "page.html"
     try:
-        with output.open("wb") as file:
-            subprocess.run(
-                [*command, url],
-                stdin=subprocess.DEVNULL,
-                stdout=file,
-                stderr=subprocess.DEVNULL,
-                timeout=_TIMEOUT_SECONDS,
-            )
-    except (OSError, subprocess.TimeoutExpired) as error:
+        return _read_page([*command, url], Path(_profile.name) / "DevToolsActivePort")
+    except OSError as error:
         logger.warning(f"The browser could not load the page: {error}")
         return None
-    return output.read_text(encoding="utf-8", errors="replace")
+
+
+def _read_page(command, port_file) -> str | None:
+    """The page once it has its data, or as it is when the time is up."""
+    port_file.unlink(missing_ok=True)
+    browser = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    page, html = None, None
+    try:
+        # Not "until it has loaded": the video of a live never ends. And TikTok
+        # may first show "Please wait", then reload the page by script.
+        while time.monotonic() < deadline and browser.poll() is None:
+            time.sleep(0.3)
+            try:
+                if page is None:
+                    page = DevTools(int(port_file.read_text().split()[0]))
+                html = page.html() or html
+            except (OSError, ValueError, IndexError, HTTPException):
+                if page:
+                    page.close()
+                page = None  # still starting, or between two pages
+                continue
+            if "</body>" in html and "application/json" in html:
+                break
+        else:
+            logger.warning("The live page did not show its data in the browser.")
+    finally:
+        if page:
+            page.close()
+        browser.terminate()
+        try:
+            browser.wait(5)
+        except subprocess.TimeoutExpired:
+            browser.kill()
+            browser.wait()
+    return html

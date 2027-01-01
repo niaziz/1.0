@@ -236,7 +236,8 @@ def test_left_over_recording_is_repaired(server, monkeypatch, tmp_path):  # noqa
 
 
 @needs_ffmpeg
-def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("lost", [0, 50])
+def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path, lost):  # noqa: F811
     source = tmp_path / "source_flv.mp4"
     make_video(source, 12)
     data = source.read_bytes()
@@ -244,8 +245,7 @@ def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path):  # noqa: F
     assert server("/live/@a")[0] == 404
     server("/api/start", {"targets": "a", "mode": "automatic"})
     half = len(data) // 2
-    # A reconnect leaves a second FLV header in the middle of the file.
-    raw.write_bytes(data + data[:half])
+    raw.write_bytes(data[:half])
     assert state(server)["recording"] == ["@a"]
     got = []
 
@@ -256,7 +256,9 @@ def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path):  # noqa: F
             got.append(chunk)
             if len(got) == 1:
                 with raw.open("ab") as file:
-                    file.write(data[half:])
+                    # A reconnect leaves a second FLV header in the middle of
+                    # the file, maybe after a tag that broke off.
+                    file.write(data[half : len(data) - lost] + data)
                 done.append(True)
 
         webui.webui_live.play(raw, lambda: not done, write)
@@ -270,6 +272,18 @@ def test_watch_a_recording_that_grows(server, monkeypatch, tmp_path):  # noqa: F
         [*command, str(played)], capture_output=True, text=True, check=True
     )
     assert int(result.stdout) > 235 and not result.stderr
+
+
+@needs_ffmpeg
+def test_live_view_starts_near_the_end(tmp_path):
+    source = tmp_path / "source_flv.mp4"
+    make_video(source, 12)
+    data = source.read_bytes()
+    raw = tmp_path / "a_flv.mp4"
+    raw.write_bytes(data[:-50] + data + data)
+    start, setups = webui.webui_live._walk(raw).start()
+    assert start > 2 * len(data) - 50
+    assert "video setup" in setups
 
 
 def test_bot_commands(server):  # noqa: F811

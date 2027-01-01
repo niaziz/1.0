@@ -46,6 +46,7 @@ def build_api(*responses):
     api = TikTokAPI.__new__(TikTokAPI)
     api.WEBCAST_URL = "https://webcast.tiktok.com"
     api.http_client = FakeHttpClient(list(responses))
+    api._last_page = (None, 0, "")
     api.prefer_h264, api.stream_details, api._room_users = False, {}, {}
     api._live_pages = lambda user: []
     api.logged_in = False

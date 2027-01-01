@@ -83,6 +83,7 @@ class TikTokAPI:
         # H.264 plays everywhere, but TikTok has its best pictures only in H.265.
         self.prefer_h264 = False
         self.stream_details = {}  # stream URL -> its quality in words
+        self._last_page = (None, 0, "")  # user, time and HTML of a good live page
         self._room_users = {}  # room ID -> username, to find the live page again
         self.http_client = HttpClient(proxy, cookies).req
         self._http_client_stream = HttpClient(proxy, cookies).req_stream
@@ -319,6 +320,7 @@ class TikTokAPI:
         for content in self._live_pages(user):
             for data in _page_data(content):
                 if found := _find(data, _is_user, user):
+                    self._last_page = (user, time.monotonic(), content)
                     logger.info("Found the user on the live page.")
                     return found
         logger.warning("The live page did not show the user either.")
@@ -407,12 +409,19 @@ class TikTokAPI:
 
         return followers
 
+    def _recent_pages(self, user: str):
+        """The live pages, first the one that the lookup has just read."""
+        name, when, content = self._last_page
+        if name == user and time.monotonic() - when < 60:
+            yield content
+        yield from self._live_pages(user)
+
     def _page_streams(self, user: str) -> tuple[list, list[str]]:
         """
         What the live page offers: its stream data, or else any stream URLs.
         The page has the original picture, which the webcast API leaves out.
         """
-        for content in self._live_pages(user):
+        for content in self._recent_pages(user):
             for data in _page_data(content):
                 if found := _find(data, _is_live_room, user):
                     room = found["liveRoom"]

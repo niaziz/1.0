@@ -5,16 +5,20 @@ import struct
 import subprocess
 import sys
 import time
-from threading import Thread
+from collections import deque
+from threading import Lock, Thread
 
 from control import ROOT
 
 sys.path.append(str(ROOT / "src"))
 from utils.mp4_dimensions import FLV_HEVC, enhanced_hevc_tag  # noqa: E402
 
+FLV_START = b"FLV\x01"
+FLV_HEADER = FLV_START + b"\x05\x00\x00\x00\x09\x00\x00\x00\x00"
 TAG_HEADER = 11
 TS_PACKET = 188
 START_BACK = 4 * 1024 * 1024
+SECONDS_BACK = 5
 # FFmpeg reads no faster than the live is recorded, so this much silence is an end.
 MAX_SILENCE = 60
 
@@ -60,7 +64,9 @@ def flv_tags(read):
             yield bytes(data[at : at + size])
             at += size
         elif size == 0:
-            at += 1
+            # A connection broke off inside a tag. The next one starts with a header.
+            found = data.find(FLV_START, at)
+            at = found + len(FLV_HEADER) if found >= 0 else at + 1
         # Random bytes can look like the start of a huge tag. Real ones are small.
         elif len(data) - at > START_BACK:
             at += 1
@@ -72,38 +78,86 @@ def flv_tags(read):
             data += more
 
 
-def _setups(path):
-    """The last video and audio setups in the file, and where its tags end."""
-    setups = {}
-    with open(path, "rb") as file:
-        end = os.fstat(file.fileno()).st_size
-        at = 0
-        while at + 32 <= end:
+class _Walk:
+    """Goes from tag to tag through a file that grows, without reading it all."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = Lock()
+        self.at = 0
+        self.last = 0
+        self.setups = {}
+        # place, time and setups of the latest key frames
+        self.key_frames = deque(maxlen=20)
+
+    def go_on(self):
+        with self.lock, open(self.path, "rb", buffering=64 * 1024) as file:
+            end = os.fstat(file.fileno()).st_size
+            while self.at + 32 <= end:
+                file.seek(self.at)
+                header = file.read(32)
+                if header.startswith(FLV_START):
+                    self.at += len(FLV_HEADER)
+                    continue
+                size = TAG_HEADER + int.from_bytes(header[1:4], "big")
+                known = header[0] in (8, 9, 18) and header[8:11] == b"\0\0\0"
+                if known and self.at + size + 4 > end and size < START_BACK:
+                    break
+                file.seek(self.at + size)
+                if not known or file.read(4) != size.to_bytes(4, "big"):
+                    if not self._next_connection(file, end):
+                        break
+                    continue
+                kind = _kind(header)
+                if kind.endswith("setup"):
+                    file.seek(self.at)
+                    self.setups = {**self.setups, kind: file.read(size + 4)}
+                elif kind == "key frame":
+                    self.key_frames.append((self.at, _time(header), self.setups))
+                if header[0] != 18:
+                    self.last = _time(header)
+                self.at += size + 4
+
+    def _next_connection(self, file, end):
+        """A connection broke off inside a tag. The next one starts with a header."""
+        at = self.at + 1
+        while at < end:
             file.seek(at)
-            header = file.read(32)
-            if header[:3] == b"FLV":
-                at += 13
-                continue
-            size = TAG_HEADER + int.from_bytes(header[1:4], "big") + 4
-            if header[0] not in (8, 9, 18) or header[8:11] != b"\0\0\0":
-                at += 1
-                continue
-            if at + size > end:
-                break
-            if (kind := _kind(header)).endswith("setup"):
-                file.seek(at)
-                setups[kind] = file.read(size)
-            at += size
-    return setups
+            data = file.read(1024 * 1024)
+            if (found := data.find(FLV_START)) >= 0:
+                self.at = at + found
+                return True
+            at += max(len(data) - len(FLV_START) + 1, 1)
+        return False
+
+    def start(self):
+        """Where to begin, some seconds back so that the picture comes at once."""
+        self.go_on()
+        with self.lock:
+            for place, moment, setups in reversed(self.key_frames):
+                if not 0 <= self.last - moment < SECONDS_BACK * 1000:
+                    return place, setups
+            if self.key_frames:
+                return self.key_frames[0][0], self.key_frames[0][2]
+            return 0, self.setups
 
 
-def follow(path, going):
+_walks = {}  # so that a long recording is gone through only once
+
+
+def _walk(path):
+    size = path.stat().st_size
+    walk = _walks.get(path)
+    if walk is None or walk.at > size:
+        while len(_walks) >= 20:
+            _walks.pop(next(iter(_walks)), None)
+        walk = _walks[path] = _Walk(path)
+    return walk
+
+
+def follow(path, going, start=0):
     """Reads on as the file grows, until going() says no or nothing comes."""
     with open(path, "rb") as file:
-        size = os.fstat(file.fileno()).st_size
-        start = max(size - START_BACK, 0)
-        if path.name.endswith(".ts"):
-            start -= start % TS_PACKET
         file.seek(start)
         quiet_since = time.time()
         while time.time() - quiet_since < MAX_SILENCE:
@@ -118,12 +172,13 @@ def follow(path, going):
 
 def stream(path, going):
     """What FFmpeg gets: an FLV from a key frame on, or an MPEG-TS as it is."""
-    data = follow(path, going)
     if path.name.endswith(".ts"):
-        yield from data
+        start = max(path.stat().st_size - START_BACK, 0)
+        yield from follow(path, going, start - start % TS_PACKET)
         return
-    setups = _setups(path)
-    yield b"FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00"
+    start, setups = _walk(path).start()
+    data = follow(path, going, start)
+    yield FLV_HEADER
     started = False
     last = shift = 0
     for tag in flv_tags(lambda: next(data, b"")):
@@ -147,15 +202,20 @@ def stream(path, going):
             yield enhanced_hevc_tag(tag[:4] + clock[1:] + clock[:1] + tag[8:])
 
 
-def play(path, going, write):
-    """Sends an MP4 that any Chromium can play while it is being made."""
+def play(path, going, write, convert=False):
+    """Sends an MP4 that plays while it is being made. `convert` turns H.265, which
+    not every browser plays, into smaller H.264."""
     command = ["ffmpeg", "-v", "error", "-i", "pipe:0"]
     command += ["-c", "copy", "-f", "mp4"]
-    if not path.name.endswith(".ts"):
-        setup = _setups(path).get("video setup", bytes(TAG_HEADER + 1))
+    if convert:
+        command += ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency"]
+        command += ["-pix_fmt", "yuv420p", "-g", "60", "-vf", "scale=-2:'min(960,ih)'"]
+    elif not path.name.endswith(".ts"):
+        setup = _walk(path).start()[1].get("video setup", bytes(TAG_HEADER + 1))
         if setup[TAG_HEADER] & 15 == FLV_HEVC:
             command += ["-tag:v", "hvc1"]  # the only name that Apple knows
-    command += ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]
+    command += ["-movflags", "frag_keyframe+empty_moov+default_base_moof"]
+    command += ["-frag_duration", "500000", "pipe:1"]
     process = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
     )
