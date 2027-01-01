@@ -167,25 +167,3 @@ def test_lookup_without_a_room_is_checked_on_the_page(monkeypatch, answer, plain
     api.http_client.get = lambda url: signed if url == "signed" else page_get(url)
     assert (api.get_room_id_from_user("creator") or None) == room
     assert opened == []  # no browser every minute for those who are offline
-
-
-@pytest.mark.parametrize(
-    "status, room, alive", [(2, "123", True), (4, "123", False), (2, "999", False)]
-)
-def test_live_page_overrules_an_offline_answer(monkeypatch, status, room, alive):
-    plain = page(uniqueId="creator", roomId=room, status=status)
-    api, opened = build(monkeypatch, plain, None)
-    api._room_users["123"] = "creator"
-    monkeypatch.setattr(api, "_is_room_alive_in_api", lambda _: False)
-    assert api.is_room_alive("123") is alive
-    assert opened == []  # no browser every minute for those who are offline
-
-
-@pytest.mark.parametrize(
-    "answer", [{"status_code": 10011, "data": {}}, {"data": {"status": 4}}]
-)
-def test_streams_come_from_the_page_when_the_api_has_none(monkeypatch, answer):
-    api, _ = build(monkeypatch, BLOCKED, None)
-    api.http_client.get = lambda url: SimpleNamespace(json=lambda: answer)
-    monkeypatch.setattr(api, "_streams_from_page", lambda user: ["x.flv"])
-    assert api.get_live_urls("123", "creator") == ["x.flv"]

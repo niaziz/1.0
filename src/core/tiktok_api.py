@@ -110,28 +110,17 @@ class TikTokAPI:
         if not room_id:
             raise UserLiveError(TikTokError.USER_NOT_CURRENTLY_LIVE)
 
-        user = self._room_users.get(room_id)
         try:
-            if self._is_room_alive_in_api(room_id):
-                return True
+            return self._is_room_alive_in_api(room_id)
         except ValueError:  # a block page instead of JSON
+            user = self._room_users.get(room_id)
             page_user = user and self._get_user_from_live_page(user)
             if not page_user:
                 raise
-            return self._is_live_in(page_user, room_id)
-
-        # TikTok calls some rooms offline that are live, so the page has a say.
-        page_user = user and self._get_user_from_live_page(user, False, quiet=True)
-        if not page_user or not self._is_live_in(page_user, room_id):
-            return False
-        logger.info("TikTok's check says offline, but the live page says live.")
-        return True
-
-    def _is_live_in(self, page_user: dict, room_id: str) -> bool:
-        return (
-            str(page_user["roomId"]) == str(room_id)
-            and str(page_user.get("status")) in self.ACTIVE_ROOM_STATUSES
-        )
+            return (
+                str(page_user["roomId"]) == str(room_id)
+                and str(page_user.get("status")) in self.ACTIVE_ROOM_STATUSES
+            )
 
     def _is_room_alive_in_api(self, room_id: str) -> bool:
         alive_data = self.http_client.get(
@@ -331,20 +320,17 @@ class TikTokAPI:
                 yield content
 
     def _get_user_from_live_page(
-        self, user: str, with_browser: bool = True, quiet: bool = False
+        self, user: str, with_browser: bool = True
     ) -> dict | None:
         """Read the user, with room ID and live status, from the live page."""
-        if not quiet:
-            logger.info("The lookup failed. Reading the live page instead...")
+        logger.info("The lookup failed. Reading the live page instead...")
         for content in self._live_pages(user, with_browser):
             for data in _page_data(content):
                 if found := _find(data, _is_user, user):
                     self._last_page = (user, time.monotonic(), content)
-                    if not quiet:
-                        logger.info("Found the user on the live page.")
+                    logger.info("Found the user on the live page.")
                     return found
-        if not quiet:
-            logger.warning("The live page did not show the user either.")
+        logger.warning("The live page did not show the user either.")
         return None
 
     def _get_room_id_from_api(self, user: str) -> str | None:
@@ -557,15 +543,11 @@ class TikTokAPI:
 
         room_data = data.get("data") or {}
         room_status = room_data.get("status")
-        if status_code != 0 or (
+        if (
             room_status is not None
             and str(room_status) not in self.ACTIVE_ROOM_STATUSES
         ):
-            # Only reached when the room counts as live, so ask the page.
-            if urls := self._streams_from_page(user or self._room_users.get(room_id)):
-                return urls
-            if status_code == 0:
-                raise UserLiveError(TikTokError.USER_NOT_CURRENTLY_LIVE)
+            raise UserLiveError(TikTokError.USER_NOT_CURRENTLY_LIVE)
 
         # TikTok sends null for the parts a stream does not have.
         stream_url = room_data.get("stream_url") or {}
