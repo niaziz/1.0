@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deal finder Germany</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>Deal finder Germany</h1><button type="button" id="open-settings">Settings</button></header>
+<main>
+<p id="notice" role="status" hidden></p>
+<form id="search">
+  <label for="words">What are you looking for?</label>
+  <input id="words" name="words" required minlength="2" maxlength="100" placeholder="Canyon fahrrad" autocomplete="off">
+  <button class="primary" id="save">Watch</button>
+  <div class="options">
+    <label>From €<input name="low" inputmode="decimal" autocomplete="off"></label>
+    <label>Up to €<input name="high" inputmode="decimal" autocomplete="off"></label>
+    <label>Condition<select name="condition"><option value="">New and used</option><option value="used">Used</option><option value="new">New</option></select></label>
+    <label>Where<select name="nearby"><option value="">All of Germany</option><option value="1">Pick up near me</option></select></label>
+    <label class="near" hidden>Postcode<input name="zip" inputmode="numeric" maxlength="5" placeholder="10115" autocomplete="postal-code"></label>
+    <label class="near" hidden>Distance<select name="distance"><option value="10">10 km</option><option value="25">25 km</option><option value="50" selected>50 km</option><option value="100">100 km</option><option value="200">200 km</option></select></label>
+    <label class="long">Without these words<input name="without" placeholder="defekt, kinder" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="auctions">Auctions too</label>
+    <button type="button" id="cancel" hidden>Cancel</button>
+  </div>
+  <p id="search-error" role="alert"></p>
+</form>
+<section aria-labelledby="watching"><h2 id="watching">Searches</h2><p id="every"></p><div id="searches"></div><p class="empty" id="no-searches">None yet. German words find the most offers.</p></section>
+<section aria-labelledby="found"><div class="title"><h2 id="found">Offers</h2><label class="check"><input type="checkbox" id="only-cheap">Only low prices</label></div><div id="offers"></div><p class="empty" id="no-offers">Offers appear here once a search is running.</p></section>
+</main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="title"><h2 id="settings-title">Settings</h2><button type="button" id="close-settings">Close</button></div>
+  <form id="keys">
+    <h3>1. eBay <span id="ebay-state"></span></h3>
+    <ol>
+      <li>Create a free account on <a href="https://developer.ebay.com/" target="_blank" rel="noopener">developer.ebay.com</a>.</li>
+      <li>Under <b>Application Keys</b>, create a keyset for <b>Production</b>.</li>
+      <li>If eBay says the keyset is disabled, open <b>Alerts &amp; Notifications</b> there and apply for the exemption from account deletion notices. The reason: this program stores no data about eBay users.</li>
+      <li>Copy both keys into these fields.</li>
+    </ol>
+    <label>App ID (Client ID)<input name="id" required autocomplete="off"></label>
+    <label>Cert ID (Client Secret)<input name="secret" type="password" required autocomplete="off"></label>
+    <button class="primary">Save and test</button>
+    <p class="error" role="alert"></p>
+  </form>
+  <form id="bot">
+    <h3>2. Telegram <span id="telegram-state"></span></h3>
+    <ol>
+      <li>In Telegram, write <b>/newbot</b> to <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>. Make a new bot, not the one of the TikTok recorder.</li>
+      <li>Paste the token that it sends you.</li>
+    </ol>
+    <label>Bot token<input name="token" type="password" required autocomplete="off"></label>
+    <button class="primary">Save</button>
+    <div id="link" hidden>
+      <p>Now open your bot, press <b>Start</b>, and come back.</p>
+      <a id="bot-link" class="button" target="_blank" rel="noopener">Open my bot</a>
+      <button type="button" id="linked">I pressed Start</button>
+    </div>
+    <p class="error" role="alert"></p>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
