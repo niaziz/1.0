@@ -163,6 +163,23 @@ over HTTPS.
 off. Click a name for their videos, usual hours and settings. **Alert only** tells
 you about a live without recording it.
 
+**Expected lives:** after 5 to 10 lives, the recorder knows a creator's habits and
+shows when the next live will probably start, and how often it was right. Around that
+time it looks every 20 seconds instead of every minute, so less of the beginning is
+lost. Where there was never a live, it looks half as often. 15 minutes before, it
+checks your TikTok login and the disk space, and warns you if something is wrong.
+
+**Keep a Mac awake:** nothing can record while the computer sleeps. This helper keeps
+a Mac awake while it is plugged in and you watch someone, and on battery while
+somebody is live or expected. Settings has a choice for only the second. Install it once:
+
+```bash
+bash mac/keep-awake.sh install
+```
+
+`status` instead of `install` says whether it runs, `uninstall` removes it. The screen
+may still turn off. A MacBook with its lid closed sleeps anyway.
+
 **Videos:** search, sort and star them, or open one and press **Cut a clip** to save a
 part of it, or just its sound as MP3. **Watch** on a creator plays the live while it
 is being recorded (in Chrome or Edge).
@@ -184,7 +201,7 @@ are repaired after the next start.
 **Telegram messages:** make a bot with [@BotFather](https://t.me/BotFather), press
 Start in its chat and paste its token in Settings. It writes to you when a creator
 goes live, on every device with Telegram. Send it `/watch name`, `/alert name`,
-`/stop name` or `/status` to control the recorder from your phone.
+`/stop name`, `/status` or `/tonight` to control the recorder from your phone.
 
 **Videos to Telegram:** open Settings, enter the API ID and hash from
 [my.telegram.org](https://my.telegram.org), press **Log in to Telegram** and enter

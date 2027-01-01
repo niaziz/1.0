@@ -29,6 +29,7 @@ import webui_tiktok
 from control import ROOT
 from webui_avatars import Avatars
 from webui_library import RAW_ENDS, Library, creator_of
+from webui_predict import LIKELY, Forecast, span
 from webui_push import Push
 from webui_telegram import TelegramLogin
 
@@ -57,6 +58,10 @@ class Manager:
         self.targets = {}
         self.restarts = set()  # creators to start again once their job has ended
         self.library = Library()
+        self.forecast = Forecast(self.library)
+        self.login_checked = (0, "")  # when, and the answer
+        self.warned = {}  # what was said about it -> when
+        self.helper_seen = 0  # when the Mac's helper last asked
         self.avatars = Avatars()
         self.push = Push()
         self.telegram = TelegramLogin()
@@ -384,6 +389,7 @@ class Manager:
             if time.time() >= self.next_housekeeping:
                 self.next_housekeeping = time.time() + 30
                 self._note_lives()
+                self._look_ahead()
                 self._clean_up()
                 self._repair()
             names = list(self.library.creators)
@@ -438,6 +444,87 @@ class Manager:
         for job in self.jobs.values():
             if job.active and getattr(job, "online", False) and job.creator:
                 self.library.still_live(job.creator)
+            if (
+                job.active
+                and job.label in self.library.creators
+                and job.status in ("Waiting for live", "Recording", "Live now")
+            ):
+                self.library.watching(job.label)
+
+    def _waiting(self):
+        """creator -> the job that looks for their next live."""
+        return {
+            job.label: job
+            for job in self.jobs.values()
+            if job.active
+            and isinstance(job, backend.Recorder)
+            and job.label in self.library.creators
+            and not job.online
+            and not job.stopping
+        }
+
+    def _look_ahead(self):
+        """Gets ready for the lives that will probably come."""
+        now, jobs = time.time(), self._waiting()
+        self.forecast.learn(jobs, now)
+        for name in jobs:
+            trusted = self.forecast.trusted(name)
+            window = self.forecast.judge(name, now)
+            if window and trusted and window["chance"] >= LIKELY:
+                Thread(target=self._get_ready, args=(name, window), daemon=True).start()
+        # One may have trouble of their own, but not most of them.
+        troubled = sum(job.status == "Retrying" for job in jobs.values())
+        refused = troubled * 2 > len(jobs)
+        normal = int(self.settings()["interval"]) * 60
+        for name, pace in self.forecast.paces(list(jobs), normal, now, refused).items():
+            with suppress(OSError):  # it has ended this moment
+                jobs[name].set_pace(pace)
+
+    def _get_ready(self, name, window):
+        """Says what could spoil the recording while there is time to mend it."""
+        problems = []
+        session = backend.read_json(backend.COOKIES).get("sessionid_ss")
+        if session:
+            checked, answer = self.login_checked
+            if time.time() - checked > 3600:
+                answer = webui_tiktok.check(session, self.settings()["proxy"].strip())
+                self.login_checked = (time.time(), answer)
+            if answer[0] == "":
+                problems.append("your TikTok login no longer works")
+        with suppress(OSError):
+            free = shutil.disk_usage(self.folder()).free
+            if free < max(int(self.library.options["low_gb"] or 0), 5) * 1e9:
+                problems.append(f"only {free / 1e9:.1f} GB are free")
+        with self.lock:
+            job = self._waiting().get(name)
+            if job and job.status == "Retrying":
+                problems.append("TikTok cannot be reached at the moment")
+            now = time.time()
+            # The same thing for the next creator would be no news.
+            new = [p for p in problems if now - self.warned.get(p[:20], 0) > 6 * 3600]
+            self.warned.update({problem[:20]: now for problem in new})
+            text = f"{name} will probably go live, {span(window)}"
+            if new:
+                self.alert(text=f"{text}. But {' and '.join(new)}.")
+            elif self.library.options["heads_up"] == "on":
+                self.alert(text=text, sign="🕗")
+
+    def awake(self):
+        """What the Mac's helper asks: "live" if the computer must not sleep now,
+        "watch" if it should not while it is plugged in, or "no"."""
+        now = time.time()
+        with self.lock:
+            jobs = [job for job in self.jobs.values() if job.active]
+            busy = any(
+                not isinstance(job, backend.Recorder)
+                or job.online
+                or job.status in ("Recording", "Converting", "Uploading")
+                for job in jobs
+            )
+            if busy or any(self.forecast.near(name, now) for name in self._waiting()):
+                return "live"
+            watch = jobs and self.library.options["keep_awake"] == "watch"
+            return "watch" if watch else "no"
 
     def _clean_up(self):
         folder, options = self.folder(), self.library.options
@@ -532,7 +619,7 @@ class Manager:
                     if new and self.targets[number][2] != "manual":
                         self.alert(name)
 
-    def alert(self, name="", text=""):
+    def alert(self, name="", text="", sign="⚠️"):
         with self.lock:
             number, now = next(self.alert_ids), time.time()
             self.alerts.append({"id": number, "name": name, "text": text, "time": now})
@@ -543,7 +630,7 @@ class Manager:
                 message += f"\nhttps://www.tiktok.com/{name}/live"
             bot.send(message)
         elif text:
-            bot.send(f"⚠️ {text}")
+            bot.send(f"{sign} {text}")
 
     def recent_alerts(self):
         """What a push is about: the last minute's news, or else the latest."""
@@ -590,6 +677,9 @@ class Manager:
             "job": job,
             "avatar": avatars.version(name),
             "last": lives[-1] if lives else None,
+            "expected": self.forecast.expected(name, time.time())
+            if name in self._waiting()
+            else None,
         }
 
     def _show_video(self, path):
@@ -645,6 +735,7 @@ class Manager:
             "bot": bot.name(),
             "free": free,
             "low": self.low,
+            "helper": time.time() - self.helper_seen < 180,
         }
 
     def public_settings(self):
@@ -814,14 +905,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(data).encode(), "application/json")
 
     def do_GET(self):
-        if not self._allowed():
-            return
         path = unquote(urlparse(self.path).path)
+        # The Mac's helper knows no password. All it learns is one word.
+        if not (self.password and path == "/api/awake") and not self._allowed():
+            return
         try:
             if path == "/api/state":
                 self._json(self.manager.state())
             elif path == "/api/settings":
                 self._json(self.manager.public_settings())
+            elif path == "/api/awake":
+                if urlparse(self.path).query == "helper":
+                    self.manager.helper_seen = time.time()
+                self._send(200, self.manager.awake().encode(), "text/plain")
             elif path == "/api/alerts":
                 self._json(self.manager.recent_alerts())
             elif path == "/api/push":

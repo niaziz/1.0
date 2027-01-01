@@ -9,7 +9,18 @@ import gui_backend as backend
 from control import ROOT
 
 STORE = ROOT / "webui_library.json"
-OPTIONS = {"low_gb": "5", "clean_sent": "", "clean_days": ""}
+OPTIONS = {
+    "low_gb": "5",
+    "clean_sent": "",
+    "clean_days": "",
+    "heads_up": "",
+    "keep_awake": "watch",
+}
+CHOICES = {
+    "clean_sent": ("", "low", "always"),
+    "heads_up": ("", "on"),
+    "keep_awake": ("watch", "live"),
+}
 # A live that drops and comes back within this time is still the same one.
 SAME_LIVE_SECONDS = 15 * 60
 RAW_ENDS = ("_flv.mp4", "_hls.ts")
@@ -32,7 +43,11 @@ class Library:
         data = backend.read_json(STORE)
         # name -> {"mode": "automatic" or "alert", "telegram": bool}
         self.creators = data.get("creators", {})
-        self.lives = data.get("lives", {})  # name -> [[start, last seen], ...]
+        # name -> [[start, last seen, whether the start was seen], ...]
+        self.lives = data.get("lives", {})
+        self.watched = data.get("watched", {})  # name -> [[from, to], ...]
+        # name -> {"open": [start, end] or None, "past": [came true, ...]}
+        self.guesses = data.get("guesses", {})
         self.videos = data.get("videos", {})  # file name -> what is known
         self.options = {**OPTIONS, **data.get("options", {})}
         self.changed = False
@@ -44,7 +59,10 @@ class Library:
             self.changed = False
             data = {
                 key: getattr(self, key)
-                for key in ("creators", "lives", "videos", "options")
+                for key in (
+                    *("creators", "lives", "watched", "guesses"),
+                    *("videos", "options"),
+                )
             }
             # Replaced in one go, as a half-written file would forget everything.
             # In Docker this path is a link, and the link must stay.
@@ -75,7 +93,10 @@ class Library:
             if lives and now - lives[-1][1] < SAME_LIVE_SECONDS:
                 lives[-1][1] = now
                 return False
-            lives.append([now, now])
+            # A live that was on when the watching began started some time before.
+            last = self.watched.get(name, [[now, now]])[-1]
+            seen = last[0] < now - 180 and last[1] > now - 180
+            lives.append([now, now, seen])
             del lives[:-500]
             return True
 
@@ -84,6 +105,27 @@ class Library:
             if lives := self.lives.get(name):
                 lives[-1][1] = time.time()
                 self.changed = True
+
+    def watching(self, name):
+        """Notes that somebody is looking for lives of this creator now."""
+        with self.lock:
+            times, now = self.watched.setdefault(name, []), time.time()
+            if times and 0 <= now - times[-1][1] < 180:
+                times[-1][1] = now
+            else:
+                times.append([now, now])
+            while len(times) > 500 or times[0][1] < now - 60 * 86400:
+                del times[0]
+            self.changed = True
+
+    def guessed(self, name, window, came_true=None):
+        """Keeps the open guess, and what became of the one before."""
+        with self.lock:
+            guess = self.guesses.setdefault(name, {"open": None, "past": []})
+            guess["open"] = window
+            if came_true is not None:
+                guess["past"] = [*guess["past"], int(came_true)][-20:]
+            self.changed = True
 
     def video(self, path):
         """What is known about a file. Another file under its name starts afresh."""
@@ -115,8 +157,9 @@ class Library:
         for key, name in (("low_gb", "The space limit"), ("clean_days", "The days")):
             if value := options.get(key):
                 backend._whole_number(value, name)
-        if options.get("clean_sent", "") not in ("", "low", "always"):
-            raise ValueError("Unknown choice for cleaning up.")
+        for key, known in CHOICES.items():
+            if options.get(key, known[0]) not in known:
+                raise ValueError("Unknown choice in the settings.")
         new = {**self.options, **options}
         if new["clean_sent"] == "low" and not new["low_gb"]:
             raise ValueError("Say below how many GB the space is low.")

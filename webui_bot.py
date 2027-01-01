@@ -7,6 +7,7 @@ from threading import Thread
 import requests
 
 import gui_backend as backend
+from webui_predict import span
 
 API = "https://api.telegram.org"
 
@@ -16,6 +17,7 @@ COMMANDS = {
     "alert": "Only tell me when a creator is live",
     "stop": "Stop watching a creator",
     "status": "Who is live, and what is running",
+    "tonight": "Who will probably go live, and when",
     "help": "Show the commands",
 }
 # Commands from while the recorder was off are not carried out much later.
@@ -143,9 +145,24 @@ def answer(manager, text):
             return f"Stopped {', '.join(labels)}. A running recording is saved."
         if command == "status":
             return _status(manager.state())
+        if command == "tonight":
+            return _tonight(manager.state())
     except (ValueError, OSError) as error:
         return f"That did not work: {error}"
     return "\n".join(f"/{name}: {text}" for name, text in COMMANDS.items())
+
+
+def _tonight(state):
+    expected = [
+        (creator["expected"], creator["name"])
+        for creator in state["creators"]
+        if creator["expected"] and not creator["expected"]["late"]
+    ]
+    lines = [
+        f"🕗 {span(window)}: {name}, {window['words']}"
+        for window, name in sorted(expected, key=lambda one: one[0]["start"])
+    ]
+    return "\n".join(lines) or "No clear pattern yet. I need about 5 to 10 lives each."
 
 
 def _status(state):

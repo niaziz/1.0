@@ -43,6 +43,7 @@ def wait_for_stop():
     else:
         signal.raise_signal(signal.SIGINT)
 signal.signal(signal.SIGINT, signal.default_int_handler)
+os.environ["RECORDER_PACE_FILE"] = os.path.join(os.path.dirname(stop_file), "pace")
 threading.Thread(target=wait_for_stop, daemon=True).start()
 sys.path.insert(0, "src")
 try:
@@ -222,6 +223,7 @@ class Job:
         self.detail = ""
         self.error = ""
         self.lines = deque()  # log lines the window has not shown yet
+        self._said = deque(maxlen=8)
         self.process = subprocess.Popen(
             [sys.executable, "-u", "-c", *command],
             cwd=ROOT,
@@ -255,7 +257,12 @@ class Job:
         elif match := _LOG_LINE.match(line):
             level, message = match.groups()
             if message and "PRESS CTRL + C" not in message:
-                self.lines.append(message)
+                # Every check says the same lines while the creator is offline.
+                if self.status != "Waiting for live":
+                    self._said.clear()
+                if message not in self._said:
+                    self._said.append(message)
+                    self.lines.append(message)
                 self.handle_message(level == "!", message)
 
     def handle_message(self, is_error, message):
@@ -284,6 +291,7 @@ class Recorder(Job):
         self.saved = deque()  # finished files, as (path, False if damaged)
         self._stop_dir = tempfile.TemporaryDirectory(prefix="tiktok-recorder-")
         self._stop_file = Path(self._stop_dir.name) / "stop"
+        self._pace = None
         super().__init__(label, [self.SCRIPT, str(self._stop_file), *args])
 
     def stop(self):
@@ -295,6 +303,15 @@ class Recorder(Job):
             else:
                 self.status, self.detail = "Stopping", ""
                 self._stop_file.touch()
+
+    def set_pace(self, seconds):
+        """How long to wait between two checks, from now on."""
+        if self.active and seconds != self._pace:
+            # Replaced in one go, as the recorder may read it at any moment.
+            new = self._stop_file.with_name("pace.new")
+            new.write_text(str(seconds))
+            os.replace(new, self._stop_file.with_name("pace"))
+            self._pace = seconds
 
     def handle_message(self, is_error, message):
         if is_error:

@@ -100,13 +100,29 @@ const ago = (time) => {
   return new Date(time * 1000).toLocaleDateString([], { dateStyle: "medium" });
 };
 
+// "tonight, 20:30 to 21:00" on this computer's clock.
+function expectedTime({ start, end }) {
+  const from = new Date(start * 1000);
+  const days = Math.round((new Date(start * 1000).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  const day = days > 0 ? "tomorrow" : days < 0 ? "yesterday" : from.getHours() >= 18 ? "tonight" : "today";
+  return `${day}, ${clockTime(start)} to ${clockTime(end)}`;
+}
+const expectedText = (one) => (one.late ? `Usually live by now (${clockTime(one.start)} to ${clockTime(one.end)}), but not today` : `${one.words[0].toUpperCase()}${one.words.slice(1)} ${expectedTime(one)}`);
+function expectedRow({ name, avatar, expected }) {
+  const record = expected.of >= 3 ? `Right ${expected.right} of the last ${expected.of} times` : "";
+  return make("li", {}, face(name, avatar),
+    make("div", {}, make("a", { href: `#${name}`, textContent: name }), make("p", { textContent: expectedText(expected) })),
+    make("p", { className: "record", textContent: record }));
+}
+
 function creatorCard(creator) {
   const { name, job } = creator;
   const running = job?.active;
   const status = running || job?.status === "Failed" ? job.status : creator.on ? "Starting" : "Off";
   const kept = !running && creator.last ? `Last live: ${ago(creator.last[1])}` : "";
   const extra = [creator.mode === "alert" ? "alert only" : "", creator.telegram && creator.mode !== "alert" ? "then Telegram" : ""].filter(Boolean);
-  const detail = (status === "Off" ? kept : job?.detail) || "";
+  const offline = creator.expected && status === "Waiting for live" ? expectedText(creator.expected) : job?.detail;
+  const detail = (status === "Off" ? kept : offline) || "";
   const card = make("article", { className: `job ${KINDS[status] || "busy"}` },
     face(name, creator.avatar),
     make("h3", { title: name }, make("a", { href: `#${name}`, textContent: name })),
@@ -263,6 +279,9 @@ function shownVideos() {
     .map((video) => ({ ...video, uploading: uploading[video.name] }));
 }
 function drawLists() {
+  const expected = last.creators.filter((creator) => creator.expected).sort((a, b) => a.expected.start - b.expected.start);
+  draw("#expected-list", expected.map(({ name, avatar, expected }) => ({ name, avatar, expected })), expectedRow);
+  $("#expected").hidden = !expected.length || Boolean(page());
   draw("#jobs", all(), (item) => ("job" in item ? creatorCard(item) : jobCard(item)));
   const videos = shownVideos();
   draw("#videos", videos, videoCard);
@@ -344,7 +363,9 @@ function drawCreator() {
   const numbers = [["Videos", String(videos.length)], ["Recorded", seconds < 3600 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} hours`], ["Size", size(bytes)], ["Last live", newest ? when(newest) : "Not seen yet"]];
   draw("#creator-numbers", numbers, ([term, value]) => make("div", {}, make("dt", { textContent: term }), make("dd", { textContent: value })));
   const hours = byHour();
-  $("#hours-text").textContent = habit();
+  const next = creator?.expected;
+  const record = next?.of >= 3 ? ` This was right ${next.right} of the last ${next.of} times.` : "";
+  $("#hours-text").textContent = [next && `${expectedText(next)}.${record}`, habit()].filter(Boolean).join(" ");
   $("#hours").hidden = $("#hours-axis").hidden = !lives.length;
   $("#hours").ariaLabel = `Lives by hour: ${hours.map((n, hour) => (n ? `${hour}:00, ${n}` : "")).filter(Boolean).join("; ")}`;
   const most = Math.max(...hours, 1);
@@ -457,6 +478,7 @@ async function openSettings(login, field) {
   }
   $("#bot-token").value = "";
   showBot();
+  showHelper();
   settingsError("");
   telegramReady = Boolean(values.api_id && values.saved.api_hash);
   telegramStep(login && telegramReady ? "phone" : "");
@@ -523,9 +545,14 @@ $("#telegram-connect").onclick = async () => {
     settingsError(error.message);
   }
 };
+function showHelper() {
+  $("#helper-state").textContent = last?.helper
+    ? "The helper runs on your Mac."
+    : "The helper is not running. To install it once, open Terminal in the project folder and run: bash mac/keep-awake.sh install";
+}
 function showBot() {
   $("#bot-state").textContent = botName
-    ? `Connected: @${botName}. It writes when a creator goes live. Send it /watch name, /alert name, /stop name or /status.`
+    ? `Connected: @${botName}. It writes when a creator goes live. Send it /watch name, /alert name, /stop name, /status or /tonight.`
     : "In Telegram, open @BotFather, send /newbot and paste its token here. Then open your new bot and press Start.";
 }
 $("#bot-connect").onclick = async () => {

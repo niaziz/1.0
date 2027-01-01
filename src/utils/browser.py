@@ -123,7 +123,7 @@ def _read_page(command, port_file) -> str | None:
                     page.close()
                 page = None  # still starting, or between two pages
                 continue
-            if "</body>" in html and "application/json" in html:
+            if html and "</body>" in html and "application/json" in html:
                 break
         else:
             logger.warning("The live page did not show its data in the browser.")

@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import time
 from http.client import HTTPException
 from pathlib import Path
@@ -214,7 +215,7 @@ class TikTokRecorder:
                     f"Waiting {self.automatic_interval} minutes before recheck\n"
                 )
                 proxy_hint(self._proxy, ex)
-                time.sleep(self.automatic_interval * TimeOut.ONE_MINUTE)
+                self._wait_for_next_check()
 
             except _RETRYABLE_ERRORS as ex:
                 logger.error(
@@ -222,6 +223,25 @@ class TikTokRecorder:
                 )
                 proxy_hint(self._proxy, ex)
                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
+
+    def _wait_for_next_check(self):
+        """Waits the interval, or the seconds in the file that the web page writes.
+        It may change them while this waits."""
+        pace_file = os.environ.get("RECORDER_PACE_FILE")
+        normal = self.automatic_interval * TimeOut.ONE_MINUTE
+        if not pace_file:
+            time.sleep(normal)
+            return
+        started = time.time()
+        while True:
+            try:
+                seconds = max(10, int(Path(pace_file).read_text()))
+            except (OSError, ValueError):
+                seconds = normal
+            # On the clock, so that time asleep counts as waiting too.
+            if not 0 <= time.time() - started < seconds:
+                return
+            time.sleep(1)
 
     def followers_mode(self):
         active_recordings = {}  # follower -> Thread

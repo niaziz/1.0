@@ -46,6 +46,11 @@
     <p id="hours-axis" aria-hidden="true"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></p>
   </section>
 
+  <section id="expected" aria-labelledby="expected-title" hidden>
+    <h2 id="expected-title">Expected</h2>
+    <ul id="expected-list"></ul>
+  </section>
+
   <section id="watching">
     <div class="title">
       <h2>Watching</h2>
@@ -88,6 +93,13 @@
     <label>Quality<select name="quality"><option value="best">Best, up to Full HD (H.265)</option><option value="h264">Plays everywhere, often 720p (H.264)</option></select></label>
     <label>Bitrate<input name="bitrate" placeholder="Original, or e.g. 2M"></label>
     <label>Proxy<input name="proxy" placeholder="http://user:pass@host:port"></label>
+    <h3>Before a live</h3>
+    <p class="note">After 5 to 10 lives, the recorder learns when someone usually goes live. It then looks for them every 20 seconds around that time, and warns you if your login or disk space would spoil the recording.</p>
+    <label>Tell me 15 minutes before<select name="heads_up"><option value="">No</option><option value="on">Yes</option></select></label>
+    <h3>Keep the Mac awake</h3>
+    <p class="note" id="helper-state"></p>
+    <label>Stay awake<select name="keep_awake"><option value="watch">While I watch anyone</option><option value="live">Only around lives</option></select></label>
+    <p class="note">Nothing can record while the Mac sleeps, so the first choice is the safer one. It works while the Mac is plugged in; on battery the Mac stays awake only around lives. The screen may still turn off. A closed MacBook sleeps anyway.</p>
     <h3>Disk space</h3>
     <label>Warn below (GB free)<input name="low_gb" inputmode="numeric" placeholder="Never"></label>
     <label>Delete videos sent to Telegram<select name="clean_sent"><option value="">Never</option><option value="low">When space is low</option><option value="always">Right after sending</option></select></label>
