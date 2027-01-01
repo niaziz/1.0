@@ -16,6 +16,9 @@
     rotate: "M20 5v5h-5M19.5 10A8 8 0 1 0 20 14",
     photo: "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7",
     pip: "M3 5h18v14H3zM12 12h6v4h-6z",
+    tools: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M8 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5",
+    cut: "M6 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M6 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6M8.5 8.5L20 19M8.5 15.5L20 5",
+    wide: "M2 6h20v12H2z",
     full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
     "close-player": "M6 6l12 12M18 6L6 18",
   };
@@ -36,13 +39,17 @@
     get("player-face").replaceChildren(face(what.creator, what.avatar));
     get("player-name").textContent = what.live ? what.creator : what.name;
     for (const id of ["go-live"]) get(id).hidden = !what.live;
-    for (const id of ["cut", "speed"]) get(id).hidden = Boolean(what.live);
+    for (const id of ["cut", "speed-line"]) get(id).hidden = Boolean(what.live);
     get("clip").hidden = true;
+    showMenu(false);
+    following = false;
+    delay = DELAY;
     get("speed").value = "1";
     video.playbackRate = 1;
     note("");
     resetView(true);
     dialog.showModal();
+    wake();
     showState();
   }
   window.play = (file) => {
@@ -89,11 +96,23 @@
   const oldest = () => (video.buffered.length ? video.buffered.start(0) : 0);
   // A little behind, so that a slow moment on the network does not stop it.
   const DELAY = 3;
+  let delay = DELAY;
+  let following = false; // stays at the live moment, until one pauses or goes back
   const behind = () => edge() - video.currentTime;
   const goLive = () => {
-    video.currentTime = Math.max(oldest(), edge() - DELAY);
+    video.currentTime = Math.max(oldest(), edge() - delay);
+    following = true;
     start();
   };
+  // Whoever follows the live gets back to it after a hiccup: a little faster when
+  // it is close, with a jump when it is far.
+  function keepUp() {
+    if (!playing?.live) return;
+    const late = behind() - delay;
+    if (following && !feed?.ended && !video.paused && late > 10) goLive();
+    video.playbackRate = following && !feed?.ended && late > 1 ? 1.1 : 1;
+  }
+  setInterval(keepUp, 500);
 
   async function watch(name, convert) {
     const me = (feed = { stop: new AbortController(), convert });
@@ -189,7 +208,10 @@
   };
   // After a stop of the network, do not stay behind for good.
   video.onwaiting = () => {
-    if (feed && !feed.ended && video.currentTime < oldest()) goLive();
+    if (!feed || feed.ended) return;
+    if (video.currentTime < oldest()) goLive();
+    // The data comes in bursts. Keep more in hand, so that it does not stop again.
+    else if (following && video.currentTime > oldest() + 2) delay = Math.min(delay + 1.5, 9);
   };
 
   // Controls
@@ -197,6 +219,10 @@
   const range = () => (playing?.live ? [oldest(), edge()] : [0, video.duration || 0]);
   function seek(time) {
     const [from, to] = range();
+    if (playing.live) {
+      if (to - time < delay + 1) return goLive();
+      following = false;
+    }
     video.currentTime = Math.min(Math.max(time, from), Math.max(to - (playing.live ? 0.5 : 0), from));
   }
   const toggle = () => (video.paused ? start() : video.pause());
@@ -207,14 +233,14 @@
     if (!dragging) {
       get("seek").min = from;
       get("seek").max = to || 1;
-      get("seek").value = video.currentTime;
+      get("seek").value = following ? to : video.currentTime;
     }
     draw("toggle", video.paused ? "play" : "pause");
     get("toggle").ariaLabel = video.paused ? "Play" : "Pause";
     draw("mute", video.muted || !video.volume ? "muted" : "mute");
     get("mute").ariaLabel = video.muted ? "Sound on" : "Mute";
     get("volume").value = video.muted ? 0 : video.volume;
-    const late = playing.live && (behind() > DELAY + 5 || video.paused);
+    const late = playing.live && !following;
     get("go-live").className = late ? "" : "now";
     get("go-live").title = late ? "Go to the live moment" : "This is the live moment";
     const back = Math.round(behind());
@@ -227,6 +253,10 @@
   }
   for (const event of ["timeupdate", "play", "pause", "volumechange", "loadedmetadata", "progress", "resize", "seeked"]) video.addEventListener(event, showState);
   video.addEventListener("play", () => get("player-note").textContent.startsWith("Press") && note(""));
+  video.addEventListener("pause", () => {
+    following = false;
+    showState();
+  });
   get("toggle").onclick = toggle;
   get("rewind").onclick = () => seek(video.currentTime - 10);
   get("forward").onclick = () => seek(video.currentTime + 10);
@@ -256,12 +286,33 @@
   };
   get("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : theater.requestFullscreen?.());
   let idle;
-  theater.onpointermove = () => {
+  function wake() {
     theater.classList.remove("idle");
     clearTimeout(idle);
-    idle = setTimeout(() => video.paused || theater.classList.add("idle"), 2500);
+    idle = setTimeout(() => {
+      const busy = video.paused || picking || !get("menu").hidden || !get("clip").hidden;
+      if (!busy) theater.classList.add("idle");
+    }, 3000);
+  }
+  for (const event of ["pointermove", "pointerdown", "focusin", "keydown"]) theater.addEventListener(event, wake);
+  video.addEventListener("pause", wake);
+  video.addEventListener("play", wake);
+  const showMenu = (on) => {
+    get("menu").hidden = !on;
+    get("tools").ariaExpanded = String(on);
   };
-  theater.addEventListener("focusin", theater.onpointermove);
+  get("tools").onclick = () => showMenu(get("menu").hidden);
+  theater.addEventListener("pointerdown", (event) => event.target.closest("#menu, #tools") || showMenu(false));
+  const showWide = (on) => {
+    dialog.classList.toggle("wide", on);
+    get("wide").ariaPressed = String(on);
+    localStorage.setItem("wide", on ? "1" : "");
+  };
+  get("wide").onclick = () => showWide(!dialog.classList.contains("wide"));
+  showWide(Boolean(localStorage.getItem("wide")));
+  // The sides of a wide window show the picture's own colours, not black.
+  const glow = get("glow").getContext("2d");
+  setInterval(() => playing && video.videoWidth && !document.hidden && glow.drawImage(video, 0, 0, 32, 32), 500);
   get("close-player").onclick = () => dialog.close();
   dialog.onclose = () => {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -289,6 +340,11 @@
     return { left: (width - w * fit) / 2, top: (height - h * fit) / 2, width: w * fit, height: h * fit };
   }
   function showView() {
+    // The window has the shape of the picture.
+    if (video.videoWidth) {
+      const ratio = video.videoWidth / video.videoHeight;
+      dialog.style.setProperty("--ratio", view.turn % 180 ? 1 / ratio : ratio);
+    }
     const [width, height] = [stage.clientWidth, stage.clientHeight];
     view.x = Math.min(0, Math.max(view.x, width * (1 - view.scale)));
     view.y = Math.min(0, Math.max(view.y, height * (1 - view.scale)));
@@ -351,10 +407,12 @@
   let moved = false;
   stage.onpointerdown = (event) => {
     if (event.button) return;
+    // As on a phone: the first touch only brings the controls back.
+    const asleep = event.pointerType === "touch" && theater.classList.contains("idle");
     stage.setPointerCapture(event.pointerId);
     fingers.set(event.pointerId, point(event));
     from = point(event);
-    moved = fingers.size > 1;
+    moved = fingers.size > 1 || asleep;
   };
   stage.onpointermove = (event) => {
     if (!fingers.has(event.pointerId)) return;
@@ -420,6 +478,7 @@
 
   // Saves what one sees, in the full quality of the video.
   get("photo").onclick = () => {
+    showMenu(false);
     if (!video.videoWidth) return;
     const turned = view.turn % 180 !== 0;
     const whole = document.createElement("canvas");
@@ -447,6 +506,10 @@
     k: toggle,
     ArrowLeft: () => get("rewind").click(),
     ArrowRight: () => get("forward").click(),
+    j: () => get("rewind").click(),
+    l: () => get("forward").click(),
+    t: () => get("wide").click(),
+    o: () => get("tools").click(),
     m: () => get("mute").click(),
     f: () => get("full").click(),
     p: () => get("pip").click(),
@@ -474,6 +537,7 @@
   const seconds = (text) => text.trim().split(":").reduce((sum, part) => sum * 60 + (part.trim() === "" ? NaN : Number(part)), 0);
   const exact = (time) => `${clock(time)}.${Math.floor((time % 1) * 10)}`;
   get("cut").onclick = () => {
+    showMenu(false);
     const { currentTime, duration } = video;
     get("clip-start").value = exact(currentTime);
     get("clip-end").value = exact(Math.min(currentTime + 30, duration || currentTime + 30));

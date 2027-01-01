@@ -169,7 +169,7 @@ is being recorded (in Chrome or Edge).
 
 The player can pause a live and go back up to three minutes, zoom with the mouse
 wheel, a pinch or by drawing a box around an area, rotate, save a picture, and play
-in a small floating window or full screen.
+in a small floating window, a wide window or full screen.
 
 **Picture quality:** the recorder saves the creator's original stream unchanged, up to
 Full HD. TikTok often has that only in H.265, which phones, Macs and VLC play, but
