@@ -152,6 +152,14 @@ function timetableRow({ name, live, recent, expected, now, shown }, at) {
     track), name);
 }
 
+// "1080x1920, origin, H.265, 2 Mbit/s" says little to most people.
+function plain(detail) {
+  const size = /^(\d+)x(\d+),/.exec(detail || "");
+  if (!size) return detail;
+  const lines = Math.min(size[1], size[2]);
+  return lines >= 1080 ? "Full HD" : lines >= 720 ? "HD" : "Standard quality";
+}
+
 function creatorCard(creator) {
   const { name, job } = creator;
   const running = job?.active;
@@ -159,7 +167,7 @@ function creatorCard(creator) {
   const kept = !running && creator.last ? `Last live: ${ago(creator.last[1])}` : "";
   const extra = [creator.mode === "alert" ? "alert only" : "", creator.telegram && creator.mode !== "alert" ? "then Telegram" : ""].filter(Boolean);
   const offline = creator.expected && status === "Waiting for live" ? expectedText(creator.expected) : job?.detail;
-  const detail = (status === "Off" ? kept : offline) || "";
+  const detail = (status === "Off" ? kept : plain(offline)) || "";
   const card = make("article", { className: `job ${KINDS[status] || "busy"}` },
     screen(face(name, creator.avatar), [status, ...extra].join(", ")),
     make("h3", { title: name }, make("a", { href: `#${name}`, textContent: name })),
@@ -482,11 +490,14 @@ const HINTS = {
 function showMode() {
   const { mode } = $("#start").elements;
   $("#hint").textContent = HINTS[mode.value];
+  const chosen = [...mode].find((one) => one.checked).nextElementSibling.textContent;
+  $("#chosen").textContent = chosen + ($("#start").elements.telegram.checked ? ", then Telegram" : "");
   $("#targets").disabled = mode.value === "followers";
   localStorage.setItem("send", $("#start").elements.telegram.checked ? "1" : "");
 }
 $("#start").elements.telegram.checked = localStorage.getItem("send") === "1";
 $("#start").onchange = showMode;
+showMode();
 $("#start").onsubmit = async (event) => {
   event.preventDefault();
   const { mode, telegram: send } = event.target.elements;

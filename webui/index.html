@@ -17,20 +17,23 @@
 
 <main>
   <form id="start">
-    <label for="targets">TikTok username or link</label>
-    <input id="targets" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username">
+    <label for="targets" class="hidden">TikTok username or link</label>
+    <input id="targets" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Add a TikTok username or link">
     <button class="primary">Start</button>
-    <div class="choices">
-    <fieldset>
-      <legend class="hidden">When to record</legend>
-      <label><input type="radio" name="mode" value="automatic" checked><span>When live</span></label>
-      <label><input type="radio" name="mode" value="manual"><span>Right now</span></label>
-      <label><input type="radio" name="mode" value="alert"><span>Alert only</span></label>
-      <label><input type="radio" name="mode" value="followers"><span>All I follow</span></label>
-    </fieldset>
-    <label class="check"><input type="checkbox" name="telegram">Send to Telegram</label>
-    </div>
-    <p id="hint"></p>
+    <details id="options">
+      <summary>Options: <span id="chosen">When live</span></summary>
+      <div class="choices">
+      <fieldset>
+        <legend class="hidden">When to record</legend>
+        <label><input type="radio" name="mode" value="automatic" checked><span>When live</span></label>
+        <label><input type="radio" name="mode" value="manual"><span>Right now</span></label>
+        <label><input type="radio" name="mode" value="alert"><span>Alert only</span></label>
+        <label><input type="radio" name="mode" value="followers"><span>All I follow</span></label>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="telegram">Send to Telegram</label>
+      </div>
+      <p id="hint"></p>
+    </details>
   </form>
   <p id="low" role="status" hidden></p>
   <p id="message" role="alert" hidden></p>
@@ -46,14 +49,6 @@
     <p id="hours-axis" aria-hidden="true"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></p>
   </section>
 
-  <section id="timetable" aria-labelledby="timetable-title" hidden>
-    <h2 id="timetable-title">Timetable</h2>
-    <p id="next"></p>
-    <div id="hour-marks" aria-hidden="true"></div>
-    <ul id="lines"></ul>
-    <p class="note">A solid line was live, a dashed box is expected, and the upright line is now.</p>
-  </section>
-
   <section id="watching">
     <div class="title">
       <h2>Watching</h2>
@@ -62,6 +57,14 @@
     </div>
     <div id="jobs"></div>
     <p class="empty" id="nobody">Nobody yet. Add a username to start.</p>
+  </section>
+
+  <section id="timetable" aria-labelledby="timetable-title" hidden>
+    <h2 id="timetable-title">Timetable</h2>
+    <p id="next"></p>
+    <div id="hour-marks" aria-hidden="true"></div>
+    <ul id="lines"></ul>
+    <p class="note">A solid line was live, a dashed box is expected, and the upright line is now.</p>
   </section>
 
   <section id="recordings">
@@ -81,10 +84,10 @@
     <p class="empty" id="no-videos"></p>
   </section>
 
-  <section id="activity">
-    <div class="title"><h2>Activity</h2></div>
+  <details id="activity">
+    <summary>Activity log</summary>
     <div id="log" tabindex="0" aria-label="Activity log"></div>
-  </section>
+  </details>
 </main>
 
 <dialog id="settings">
