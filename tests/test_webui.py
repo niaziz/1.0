@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gui_backend as backend  # noqa: E402
 import webui  # noqa: E402
 import webui_avatars  # noqa: E402
+import webui_checker  # noqa: E402
 import webui_library  # noqa: E402
 import webui_push  # noqa: E402
 
@@ -37,6 +38,9 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(webui_avatars, "FOLDER", tmp_path / "avatars")
     monkeypatch.setattr(webui.webui_tiktok, "check", lambda *args: (None, None))
     monkeypatch.setattr(webui.Avatars, "fetch_next", lambda *args: None)
+    # Nobody is live, and nobody has to wait for their turn.
+    monkeypatch.setattr(webui_checker, "look", lambda *args: False)
+    monkeypatch.setattr(webui_checker, "GAP", 0)
     (tmp_path / "videos").mkdir()
     (tmp_path / "videos" / "a_01.mp4").write_bytes(b"0123456789")
     (tmp_path / "secret.mp4").write_bytes(b"secret")

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from threading import Lock
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,6 +35,7 @@ _TIMEOUT_SECONDS = 25
 
 # One profile per process: Chrome locks it, and its cookies spare later checks.
 _profile = None
+_one_at_a_time = Lock()
 
 
 def find_browser() -> str | None:
@@ -59,6 +61,11 @@ def find_browser() -> str | None:
 
 def load_page(url: str, proxy: str | None = None) -> str | None:
     """Returns the page's HTML after its scripts ran, or None when it can't."""
+    with _one_at_a_time:  # they share the browser's folder
+        return _load_page(url, proxy)
+
+
+def _load_page(url: str, proxy: str | None) -> str | None:
     global _profile
 
     browser = find_browser()

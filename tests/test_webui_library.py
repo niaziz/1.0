@@ -93,12 +93,7 @@ def test_creators_stay_and_switch(server):  # noqa: F811
     # The other mode needs a new process, which starts when the old one ended.
     assert server("/api/creator", {"name": "@a", "mode": "alert"})[0] == 200
     assert creator()["on"]
-    wait_for(
-        lambda: (
-            creator()
-            and isinstance(manager.jobs.get(manager._active("@a")), backend.Watcher)
-        )
-    )
+    wait_for(lambda: creator() and manager.jobs[manager._active("@a")].alert_only)
     assert backend.read_json(webui.WATCHING)["watching"][0][2] == "alert"
     server("/api/creator", {"name": "@a", "on": False})
     wait_for(lambda: not creator()["on"] and manager._active("@a") is None)

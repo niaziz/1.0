@@ -25,6 +25,7 @@ import gui_backend as backend
 import webui_avatars as avatars
 import webui_bot as bot
 import webui_live
+from webui_checker import Checked, Checker
 import webui_tiktok
 from control import ROOT
 from webui_avatars import Avatars
@@ -74,6 +75,7 @@ class Manager:
         self.low = False
         self.next_housekeeping = 0
         self.closing = False
+        Checker(self)
 
     def settings(self):
         settings = backend.load_settings()
@@ -125,11 +127,19 @@ class Manager:
     def _start(self, label, target, mode, telegram=False):
         # The page sends the videos itself, so the recorder never does.
         settings = {**self.settings(), "mode": mode, "telegram": False}
-        if mode == "alert":
-            settings["mode"] = "automatic"
-        args = backend.build_args(settings)
-        kind = backend.Watcher if mode == "alert" else backend.Recorder
-        number = self._add(kind(label, [*target, *args]))
+        # Creators are waited for by the checker; their recorder runs once.
+        waited = label.startswith("@") and mode in ("automatic", "alert")
+        if waited:
+            settings["mode"] = "manual"
+        args = [*target, *backend.build_args(settings)]
+        if waited:
+            job = Checked(label, args, mode == "alert", self.settings)
+        else:
+            if mode == "alert":
+                args = [*target, *backend.build_args({**settings, "mode": "automatic"})]
+            kind = backend.Watcher if mode == "alert" else backend.Recorder
+            job = kind(label, args)
+        number = self._add(job)
         self.targets[number] = [label, target, mode, telegram]
 
     def _add(self, job):
@@ -400,6 +410,9 @@ class Manager:
     def collect(self):
         """Take the news from all jobs."""
         with self.lock:
+            for job in self.jobs.values():
+                if isinstance(job, Checked):
+                    job.sync()
             ended = [n for n, job in self.jobs.items() if not job.active]
             self.collect_log()
             self.collect_alerts()

@@ -167,6 +167,9 @@ you about a live without recording it.
 they will probably be live next. Below it, each creator has a phone-shaped card that
 grows while they are live.
 
+**One checker:** the page looks for all waiting creators itself, one after another, and
+starts a recorder only for those who are live.
+
 **Live screens:** while a creator is being recorded, their card plays the live, muted.
 Tap it to watch with sound. Up to three play at once.
 

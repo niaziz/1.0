@@ -189,7 +189,7 @@ def test_gets_ready(server, monkeypatch):  # noqa: F811
     job, told = expect_a_live(server, monkeypatch)
     assert server("/api/awake")[1] == b"watch"
     server.manager.tick()
-    assert (Path(job._stop_dir.name) / "pace").read_text() == "20"
+    assert job.pace == 20
     wait_for(lambda: told)
     assert "will probably go live" in told[0] and "login no longer works" in told[0]
     assert server("/api/awake")[1] == b"live"
