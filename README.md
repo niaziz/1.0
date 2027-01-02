@@ -190,6 +190,9 @@ bash mac/keep-awake.sh install
 `status` instead of `install` says whether it runs, `uninstall` removes it. The screen
 may still turn off. A MacBook with its lid closed sleeps anyway.
 
+**Your own videos:** **Send a video from this computer** under Recordings takes MP4,
+MOV, M4V or MP3 files and sends them to Telegram. A copy stays in Recordings.
+
 **Videos:** search, sort and star them, or open one and press **Cut a clip** to save a
 part of it, or just its sound as MP3. **Watch** on a creator plays the live while it
 is being recorded (in Chrome or Edge).

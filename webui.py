@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from pathlib import Path
 from threading import Event, RLock, Thread
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import gui_backend as backend
 import webui_avatars as avatars
@@ -228,6 +228,8 @@ class Manager:
                     self._start(label, target, mode, telegram)
             except (ValueError, OSError) as error:
                 print(f"Could not resume {label}: {error}", flush=True)
+        for path in self.folder().glob(".upload-*"):
+            path.unlink(missing_ok=True)
         for end in UNFINISHED:
             for path in self.folder().glob(f"*{end}"):
                 path.unlink(missing_ok=True)
@@ -336,6 +338,59 @@ class Manager:
                 raise ValueError("This video is already being uploaded.")
             self.queue(path)
             self._next_upload()
+
+    def add_file(self, name, source, length):
+        """Keeps a video that the browser sends, and puts it in the line for
+        Telegram. Its name in the list is returned."""
+        if not self.telegram.account():
+            raise ValueError("Log in to Telegram first.")
+        # Only the last part of a name, and nothing a file system dislikes.
+        name = re.sub(r'[\x00-\x1f<>:"|?*\\]', "_", name.rpartition("/")[2]).strip(" .")
+        stem, _, end = name.rpartition(".")
+        end = f".{end.lower()}"
+        if not stem or end not in (".mp4", ".mov", ".m4v", ".mp3"):
+            raise ValueError("Choose an MP4, MOV, M4V or MP3 file.")
+        if length <= 0:
+            raise ValueError("The file is empty.")
+        folder = self.folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        # A MOV is there twice for a moment, while it is made into an MP4.
+        needed = length * (2 if end in (".mov", ".m4v") else 1)
+        if shutil.disk_usage(folder).free < needed + 500_000_000:
+            raise ValueError("There is not enough free space for this file.")
+        stem = stem[:150].removesuffix("_flv").removesuffix("_hls")
+        # Not a video's ending, so that nothing takes it for one before it is whole.
+        part = folder / f".upload-{time.time_ns()}.part"
+        made = part.with_suffix(".tmp")
+        try:
+            with open(part, "wb") as file:
+                while length:
+                    if not (data := source.read(min(length, 1024 * 1024))):
+                        raise ValueError("The file did not arrive completely.")
+                    file.write(data)
+                    length -= len(data)
+            whole = part
+            if end in (".mov", ".m4v"):
+                command = ["ffmpeg", "-v", "error", "-y", "-i", str(part)]
+                command += ["-c", "copy", "-movflags", "+faststart", "-f", "mp4"]
+                done = subprocess.run([*command, str(made)], capture_output=True)
+                if done.returncode:
+                    raise ValueError("This video cannot be made into an MP4.")
+                whole, end = made, ".mp4"
+            with self.lock:
+                path = folder / f"{stem}{end}"
+                for number in count(2):
+                    if not path.exists():
+                        break
+                    path = folder / f"{stem} ({number}){end}"
+                os.replace(whole, path)
+                self.library.forget(path.name)
+                self.queue(path)
+                self._next_upload()
+        finally:
+            part.unlink(missing_ok=True)
+            made.unlink(missing_ok=True)
+        return path.name
 
     def queue(self, path):
         with suppress(OSError):
@@ -1010,7 +1065,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed():
             return
-        # Other websites cannot send this type without asking the server first.
+        # Other websites cannot send these types without asking the server first.
+        address = urlparse(self.path)
+        if address.path == "/api/file":
+            self._receive(parse_qs(address.query).get("name", [""])[0])
+            return
         if self.headers.get("Content-Type") != "application/json":
             self._json({"error": "Expected JSON."}, 415)
             return
@@ -1028,6 +1087,20 @@ class Handler(BaseHTTPRequestHandler):
             # Show it on the page too: without an answer it would just do nothing.
             traceback.print_exc()
             self._json({"error": f"{type(error).__name__}: {error}"}, 500)
+
+    def _receive(self, name):
+        """A file for Telegram, sent as it is."""
+        # If it is refused, the rest of it is still on the way.
+        self.close_connection = True
+        if self.headers.get("Content-Type") != "application/octet-stream":
+            self._json({"error": "Expected a file."}, 415)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            kept = self.manager.add_file(name, self.rfile, length)
+            self._json({"message": f"{kept} is being sent to Telegram."})
+        except (ValueError, OSError) as error:
+            self._json({"error": str(error)}, 400)
 
     def _act(self, path, data):
         manager = self.manager

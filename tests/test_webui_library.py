@@ -1,3 +1,5 @@
+import http.client
+import io
 import json
 import os
 import shutil
@@ -7,6 +9,7 @@ import time
 from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -14,6 +17,7 @@ sys.path[:0] = map(str, Path(__file__).resolve().parents[:2])
 
 from test_webui import backend, server, webui  # noqa: E402, F401
 import webui_bot  # noqa: E402
+from webui import measure  # noqa: E402
 from webui_library import Library, creator_of  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs FFmpeg")
@@ -461,3 +465,42 @@ def test_new_login_reaches_whoever_is_waiting(server):  # noqa: F811
     assert status == 200
     assert first.stopping and not second.stopping
     assert state(server)["creators"][0]["on"]
+
+
+def test_videos_from_the_computer_go_to_telegram(server, telegram, tmp_path):  # noqa: F811
+    def send(name, data=b"movie", **headers):
+        headers = {"Content_Type": "application/octet-stream", **headers}
+        connection = http.client.HTTPConnection(*server.address, timeout=5)
+        path = f"/api/file?name={quote(name)}"
+        connection.request(
+            "POST", path, data, {k.replace("_", "-"): v for k, v in headers.items()}
+        )
+        response = connection.getresponse()
+        return response.status, response.read()
+
+    folder = tmp_path / "videos"
+    assert send("my trip.MP4")[0] == 200
+    assert send("my trip.mp4", b"other")[0] == 200
+    assert (folder / "my trip.mp4").read_bytes() == b"movie"
+    assert (folder / "my trip (2).mp4").read_bytes() == b"other"
+    assert [job.label for job in telegram.uploads] == ["Upload my trip.mp4"]
+    assert send("../../evil.mp4")[0] == 200 and (folder / "evil.mp4").exists()
+    for name, data in (
+        ("a.exe", b"x"),
+        (".mp4", b"x"),
+        ("a.mp4", b""),
+        ("b.mov", b"x"),
+    ):
+        assert send(name, data)[0] == 400, name
+    # Other websites could send these without asking first.
+    assert send("c.mp4", Content_Type="text/plain")[0] == 415
+    assert send("c.mp4", Host="evil.example")[0] == 403
+    assert not list(folder.glob(".upload-*"))
+
+
+@needs_ffmpeg
+def test_mov_becomes_mp4(server, telegram, tmp_path):  # noqa: F811
+    make_video(tmp_path / "x.mp4", 1)
+    data = (tmp_path / "x.mp4").read_bytes()
+    name = server.manager.add_file("clip.mov", io.BytesIO(data), len(data))
+    assert name == "clip.mp4" and measure(tmp_path / "videos" / name)["height"] == 320

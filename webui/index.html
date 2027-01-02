@@ -68,7 +68,9 @@
   </section>
 
   <section id="recordings">
-    <div class="title"><h2>Recordings</h2><p id="free"></p></div>
+    <div class="title"><h2>Recordings</h2><p id="free"></p><button type="button" id="pick">Send a video from this computer</button></div>
+    <input type="file" id="file" accept=".mp4,.mov,.m4v,.mp3" multiple hidden>
+    <p id="sending" role="status" hidden></p>
     <div id="filter">
       <input id="search" type="search" aria-label="Search videos" placeholder="Search name or date">
       <select id="sort" aria-label="Sort videos">

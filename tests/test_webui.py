@@ -62,6 +62,7 @@ def server(tmp_path, monkeypatch):
         return response.status, response.read()
 
     request.manager, request.handler = manager, handler
+    request.address = http_server.server_address
     yield request
     manager.shut_down()
     http_server.shutdown()

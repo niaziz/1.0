@@ -112,6 +112,8 @@ h1 svg { width: 30px; height: 30px; fill: var(--accent); vertical-align: -6px; m
 
 .actions { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .actions > *, .actions a { background: none; padding: 0; font-size: 15px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+#sending { margin-top: 10px; font-weight: 600; overflow-wrap: anywhere; }
+#recordings .title { flex-wrap: wrap; }
 #activity { padding-block: 32px 48px; }
 #log { background: #e6ecea; border-radius: 22px; padding: 18px 22px; margin: 12px 0 0; max-height: 260px; }
 dialog { border-radius: 22px; }

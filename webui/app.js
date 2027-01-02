@@ -263,7 +263,8 @@ function videoCard(video) {
   return tint(make("article", { className: "video" },
     thumb,
     star,
-    make("h3", { title: video.name }, make("a", { href: `#${video.creator}`, textContent: video.name.replace(/\.mp4$/, "") })),
+    // Files from the computer have no creator in the list.
+    make("h3", { title: video.name }, make(last.creators.some((one) => one.name === video.creator) ? "a" : "span", { href: `#${video.creator}`, textContent: video.name.replace(/\.mp4$/, "") })),
     make("p", { textContent: [video.height ? `${video.width}×${video.height}` : "", size(video.size), when(video.time)].filter(Boolean).join(" · ") }),
     make("p", { className: `sending${video.error ? " problem" : ""}`, textContent: note, title: note, hidden: !note }),
     actions), video.creator);
@@ -658,6 +659,50 @@ form.onsubmit = async (event) => {
   $("#settings").close();
   say(message || "Settings saved. They apply to recordings you start now.");
 };
+
+// Videos from this computer go to Telegram. The recorder keeps a copy.
+
+function sendFile(file, text) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", `/api/file?name=${encodeURIComponent(file.name)}`);
+    request.setRequestHeader("Content-Type", "application/octet-stream");
+    request.responseType = "json";
+    request.upload.onprogress = ({ loaded, total }) => {
+      $("#sending").textContent = loaded < total ? `${text}: ${Math.floor((loaded / total) * 100)}%` : `${text}: preparing`;
+    };
+    request.onload = () => (request.status === 200 ? resolve(request.response.message) : reject(new Error(request.response?.error || `Error ${request.status}.`)));
+    request.onerror = () => reject(new Error("The file could not be handed over. Check that the recorder is running."));
+    request.send(file);
+  });
+}
+$("#pick").onclick = async () => {
+  if (!telegram) {
+    say("Log in to Telegram first.");
+    return openSettings(true);
+  }
+  $("#file").click();
+};
+$("#file").onchange = async () => {
+  const files = [...$("#file").files];
+  $("#file").value = "";
+  $("#pick").disabled = true;
+  $("#sending").hidden = false;
+  say("");
+  for (const file of files) {
+    try {
+      say(await sendFile(file, `Adding ${file.name}`));
+    } catch (error) {
+      say(`${file.name}: ${error.message}`);
+      break;
+    }
+    await refresh();
+  }
+  $("#sending").hidden = true;
+  $("#pick").disabled = false;
+};
+// Leaving the page now would stop it.
+window.addEventListener("beforeunload", (event) => $("#pick").disabled && event.preventDefault());
 
 // Notifications. The server wakes sw.js through the browser's push service, even
 // with this page closed. Without one, the open page shows them itself.
