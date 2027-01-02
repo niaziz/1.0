@@ -167,6 +167,9 @@ you about a live without recording it.
 they will probably be live next. Below it, each creator has a phone-shaped card that
 grows while they are live.
 
+**Live screens:** while a creator is being recorded, their card plays the live, muted.
+Tap it to watch with sound. Up to three play at once.
+
 **Expected lives:** after 5 to 10 lives, the recorder knows a creator's habits and
 shows when the next live will probably start, and how often it was right. Around that
 time it looks every 20 seconds instead of every minute, so less of the beginning is

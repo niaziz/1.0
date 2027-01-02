@@ -56,6 +56,7 @@
   };
   window.playLive = (name) => {
     open({ name, creator: name, avatar: avatarOf(name), live: true });
+    window.showScreens(); // the small screens make way
     watch(name, false);
   };
   const start = () =>
@@ -89,6 +90,8 @@
     if (find(data, "mp4a")) codecs.push("mp4a.40.2");
     return `video/mp4; codecs="${codecs.join(",")}"`;
   }
+  // For the small screens: "" until the start of the stream says the format.
+  window.liveFormat = (data) => (find(data, "moof") ? format(data) : "");
   const edge = () => (video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0);
   const oldest = () => (video.buffered.length ? video.buffered.start(0) : 0);
   // A little behind, so that a slow moment on the network does not stop it.

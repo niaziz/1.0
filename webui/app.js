@@ -176,6 +176,11 @@ function creatorCard(creator) {
     onclick: () => change(name, { on: !creator.on }),
   }));
   card.append(make("div", { className: "bottom" }, buttons));
+  if (creator.live) {
+    const box = $(".screen", card);
+    box.dataset.name = name;
+    box.append(make("button", { className: "open", ariaLabel: `Watch ${name} live with sound`, title: "Watch with sound", onclick: () => playLive(name) }));
+  }
   return tint(card, name);
 }
 
@@ -327,6 +332,7 @@ function drawLists() {
   $("#no-videos").textContent = filtered ? "No video fits this search." : "Finished videos appear here.";
   $("#filter").hidden = !last.videos.length;
   drawCreator();
+  window.showScreens?.();
 }
 for (const id of ["#search", "#sort", "#only-favourites"]) $(id).oninput = () => last && drawLists();
 
